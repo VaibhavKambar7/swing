@@ -1,6 +1,6 @@
 import { Prisma, type PrismaClient } from "../../generated/prisma/client";
 import { z } from "zod";
-import { inboxSql, type InboxItem } from "./queries";
+import { inboxSql, inActiveUniverseSql, type InboxItem } from "./queries";
 import { getPreferences, type AlertPreferences } from "./preferences";
 import { WORKSPACE_OWNER } from "./read-state";
 export const alertFiltersSchema = z.object({
@@ -23,7 +23,7 @@ export async function getFrontendAlerts(db: PrismaClient, input: z.infer<typeof 
 
 function eligibleAlertsSql(p: AlertPreferences) {
   return Prisma.sql`WITH inbox AS (${inboxSql}), eligible AS (
-      SELECT * FROM inbox WHERE
+      SELECT * FROM inbox WHERE ${inActiveUniverseSql} AND
         ((kind = 'announcement' AND ${p.announcementsEnabled}) OR (kind = 'movement' AND ${p.movementsEnabled}))
         AND relevance <> 'routine'
         AND ((classification = 'INVESTIGATE' AND ${p.investigateEnabled}) OR (classification = 'WATCH' AND ${p.watchEnabled}) OR (classification = 'PENDING' AND ${p.unassessedEnabled}))

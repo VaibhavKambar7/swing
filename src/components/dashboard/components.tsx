@@ -34,7 +34,7 @@ export function InboxTable({ items, compact = false }: { items: InboxItem[]; com
   </tr>)}</tbody></table></div>;
 }
 export function inboxUrl(filters: InboxFilters, page: number) {
-  return `/inbox?${new URLSearchParams({ kind: filters.kind, classification: filters.classification, stock: filters.stock, read: filters.read, page: String(page) })}`;
+  return `/inbox?${new URLSearchParams({ scope: filters.scope ?? "universe", kind: filters.kind, classification: filters.classification, stock: filters.stock, read: filters.read, page: String(page) })}`;
 }
 export function Metric({ label, value, note, accent }: { label: string; value: string | number; note: string; accent?: boolean }) {
   return <div className={`metric ${accent ? "accent" : ""}`}><span className="metric-label">{label}</span><strong>{typeof value === "number" ? value.toLocaleString("en-IN") : value}</strong><span className="metric-note">{note}</span></div>;

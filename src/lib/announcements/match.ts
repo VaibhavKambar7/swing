@@ -8,7 +8,9 @@ export type StockMatch =
 
 function normalize(value: string) {
   return value.normalize("NFKC").toLowerCase()
+    .replace(/&/g, " and ")
     .replace(/[^\p{L}\p{N}]+/gu, " ").trim()
+    .replace(/\s+/g, " ")
     .replace(/\bltd\b/g, "limited");
 }
 

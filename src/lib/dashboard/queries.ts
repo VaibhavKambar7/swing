@@ -5,13 +5,14 @@ import { WORKSPACE_OWNER, reviewState, getCurrentVersion } from "./read-state";
 import { feedbackForVersion } from "./feedback";
 
 export const inboxFiltersSchema = z.object({
+  scope: z.enum(["universe", "unmatched", "all"]).default("universe"),
   kind: z.enum(["all", "announcement", "movement"]).default("all"),
   classification: z.enum(["all", "INVESTIGATE", "WATCH", "IGNORE", "PENDING"]).default("all"),
   stock: z.string().trim().max(30).regex(/^[a-zA-Z0-9&_.-]*$/).transform((v) => v.toUpperCase()).default(""),
   read: z.enum(["all", "unread", "read"]).default("all"),
   page: z.coerce.number().int().min(1).max(200).default(1),
 });
-export type InboxFilters = z.infer<typeof inboxFiltersSchema>;
+export type InboxFilters = Omit<z.infer<typeof inboxFiltersSchema>, "scope"> & { scope?: "universe" | "unmatched" | "all" };
 export type InboxItem = {
   id: string; kind: "announcement" | "movement"; title: string; symbol: string | null;
   classification: "INVESTIGATE" | "WATCH" | "IGNORE" | "PENDING";
@@ -39,10 +40,18 @@ export const inboxSql = Prisma.sql`
   LEFT JOIN read_states rs ON rs.signal_id = s.id AND rs.owner_key = ${WORKSPACE_OWNER}
   WHERE s.origin = 'movement'`;
 
+// Membership is evaluated at read time, including previously matched companies
+// removed by a later universe import. Keep their evidence available separately.
+export const inActiveUniverseSql = Prisma.sql`EXISTS (SELECT 1 FROM instruments u
+  WHERE u.id::text = inbox."instrumentId" AND u.exchange = 'NSE'
+    AND u.kind = 'equity' AND u.active AND u.in_universe)`;
+
 export async function getInbox(db: PrismaClient, filters: InboxFilters, size = 25) {
   filters = inboxFiltersSchema.parse(filters);
   z.number().int().min(1).max(50).parse(size);
-  const where = Prisma.sql`WHERE (${filters.kind} = 'all' OR kind = ${filters.kind})
+  const scope = filters.scope ?? "universe";
+  const where = Prisma.sql`WHERE (${scope} = 'all' OR (${scope} = 'universe' AND ${inActiveUniverseSql}) OR (${scope} = 'unmatched' AND NOT ${inActiveUniverseSql}))
+    AND (${filters.kind} = 'all' OR kind = ${filters.kind})
     AND (${filters.classification} = 'all' OR classification = ${filters.classification})
     AND (${filters.stock} = '' OR symbol = ${filters.stock})
     AND (${filters.read} = 'all' OR "isRead" = (${filters.read} = 'read'))`;
@@ -56,7 +65,7 @@ export async function getInbox(db: PrismaClient, filters: InboxFilters, size = 2
 export async function getUnreadCounts(db: PrismaClient) {
   const [result] = await db.$queryRaw<{ research: bigint; briefings: bigint }[]>(Prisma.sql`
     WITH inbox AS (${inboxSql})
-    SELECT (SELECT count(*) FROM inbox WHERE NOT "isRead") AS research,
+    SELECT (SELECT count(*) FROM inbox WHERE NOT "isRead" AND ${inActiveUniverseSql}) AS research,
       (SELECT count(*) FROM daily_briefings b
        LEFT JOIN LATERAL (SELECT id FROM post_open_assessments WHERE morning_briefing_id = b.id ORDER BY assessed_at DESC, id DESC LIMIT 1) p ON true
        LEFT JOIN read_states rs ON rs.daily_briefing_id = b.id AND rs.owner_key = ${WORKSPACE_OWNER}
