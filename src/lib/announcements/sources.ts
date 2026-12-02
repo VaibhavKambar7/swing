@@ -47,7 +47,7 @@ export function createSourceAdapter(fetcher: typeof fetch = fetch, clock = () =>
     return { items, skipped: 0 };
   } };
 }
-export function sourceNamespace(source: FeedSource) { return source.kind === "nse" ? NSE_SOURCE : source.kind === "bse" ? "bse-announcements" : `news-search:${source.id}`; }
+export function sourceNamespace(source: FeedSource) { return source.kind === "nse" ? NSE_SOURCE : source.kind === "bse" ? "bse-announcements" : "news-search:google"; }
 export async function collectSource(db: PrismaClient, id: string, signal?: AbortSignal, adapter = createSourceAdapter(rateLimitedFetch(db))) {
   const source = await db.feedSource.findUnique({ where: { id } });
   if (!source?.enabled) throw new AnnouncementFeedError("source_disabled", "Source is missing or disabled");
@@ -63,8 +63,8 @@ export async function collectSource(db: PrismaClient, id: string, signal?: Abort
     throw error;
   }
 }
-export async function collectEnabledSources(db: PrismaClient, signal?: AbortSignal) {
-  const sources = await db.feedSource.findMany({ where: { enabled: true }, orderBy: { id: "asc" } });
+export async function collectEnabledSources(db: PrismaClient, signal?: AbortSignal, scope: "all" | "official" | "news" = "all") {
+  const sources = await db.feedSource.findMany({ where: { enabled: true, ...(scope === "news" ? { kind: "news-search" } : scope === "official" ? { kind: { in: ["nse", "bse"] } } : {}) }, orderBy: { id: "asc" } });
   if (!sources.length) throw new AnnouncementFeedError("source_configuration_required", "Enable at least one source");
   let received = 0, inserted = 0, duplicates = 0, failed = 0;
   for (const source of sources) { signal?.throwIfAborted(); try { const result = await collectSource(db, source.id, signal); received += result.received; inserted += result.inserted; duplicates += result.duplicates; } catch { failed++; } }

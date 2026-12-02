@@ -1,7 +1,8 @@
+import { qualifyNews } from "../news/qualification";
 import { supportedFeedWhere } from "./coverage";
 import type { PrismaClient } from "../../generated/prisma/client";
 
-export const RELEVANCE_RULE_VERSION = "announcement-noise-v1";
+export const RELEVANCE_RULE_VERSION = "event-screening-v3";
 export type RelevanceDecision = {
   status: "keep" | "routine" | "review";
   reason: string;
@@ -38,7 +39,7 @@ export function classifyAnnouncementRelevance(input: { title: string; descriptio
   // cannot prove a filing is routine. Hyphenated issuer names remain conservative.
   const heading = input.title.replace(/^\s*NSE\s*:\s*/i, "");
   const separator = /\s+[-–—]\s+|[|:]/.exec(heading);
-  const subject = separator ? heading.slice(separator.index + separator[0].length).trim() : "";
+  const subject = separator ? heading.slice(separator.index + separator[0].length).trim() : /\|SUBJECT:\s*([^|]+)$/i.exec(description)?.[1]?.trim() ?? "";
   if (!subject) return { status: "review", reason: "SUBJECT_NOT_IDENTIFIED" };
   const normalizedSubject = normalize(subject);
   const context = `${normalizedSubject} ${normalize(description)}`;
@@ -76,7 +77,7 @@ export async function filterStoredAnnouncements(db: PrismaClient, now: () => Dat
     });
     if (!items.length) break;
     for (const item of items) {
-      const decision = item.source.startsWith("news-search:") ? { status: "review" as const, reason: "UNVERIFIED_EXTERNAL_NEWS" } : classifyAnnouncementRelevance(item);
+      const decision = item.source.startsWith("news-search:") ? qualifyNews(item.title) : classifyAnnouncementRelevance(item);
       const result = await db.feedItem.updateMany({
         // Repeat eligibility in the write: overlapping commands must not overwrite
         // a decision already produced by the current rules or an invalidated match.

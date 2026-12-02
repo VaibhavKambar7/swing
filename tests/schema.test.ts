@@ -124,7 +124,7 @@ describe("Prisma migration and research data", () => {
   });
   it("retains unmatched and unassessed items and returns safe missing-record results", async () => {
     await db.feedItem.create({ data: { source: NSE_SOURCE, sourceId: "unmatched-dashboard", title: "Unknown - Update", url: "https://example.com/unmatched" } });
-    const result = await getInbox(db, inboxFiltersSchema.parse({ classification: "PENDING" }));
+    const result = await getInbox(db, inboxFiltersSchema.parse({ classification: "PENDING", scope: "unmatched" }));
     expect(result.items[0]).toMatchObject({ symbol: null, classification: "PENDING", summary: null });
     expect(await getResearchDetail(db, "announcement", "invalid-id")).toBeNull();
     expect(await getResearchDetail(db, "unsupported", "2db4cdf2-9478-4929-b0c9-a76f6c0eed27")).toBeNull();

@@ -5,6 +5,7 @@ const runtimeSchema = z.object({
   runtime: z.object({
     checks: z.object({ database: z.enum(["up", "down"]), jobs: z.enum(["up", "down"]), scheduler: z.enum(["up", "down", "disabled"]) }),
     priceMonitoring: z.object({ batchSize: z.number().optional(), slotMs: z.number().optional(), requestIntervalMs: z.number().optional(), enabled: z.boolean(), symbols: z.array(z.string().regex(/^[A-Z0-9][A-Z0-9&-]{0,29}$/)).max(2000) }).optional(),
+    newsMonitoringEnabled: z.boolean().optional(),
     followUpsEnabled: z.boolean().optional(),
     lastJobPollAt: z.string().datetime().nullable(), lastSchedulerTickAt: z.string().datetime().nullable(),
   }),

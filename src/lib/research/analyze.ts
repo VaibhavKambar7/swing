@@ -38,15 +38,20 @@ function inputHash(input: ResearchInput) {
   return createHash("sha256").update(JSON.stringify(input)).digest("hex");
 }
 
-export async function analyzeStoredAnnouncements(db: PrismaClient, provider: ResearchProvider, limit = 5, signal?: AbortSignal, feedItemId?: string) {
+export async function analyzeStoredAnnouncements(db: PrismaClient, provider: ResearchProvider, limit = 5, signal?: AbortSignal, feedItemId?: string, selection: { scope?: "official" | "news"; automatic?: boolean } = {}) {
   if (!Number.isInteger(limit) || limit < 1 || limit > 20) throw new ResearchError("invalid_limit");
   const counts = { analyzed: 0, skipped: 0, failed: 0, attempted: 0 };
+  const selectionWhere = {
+    ...eligible,
+    ...(selection.scope === "news" ? { source: { startsWith: "news-search:" } } : selection.scope === "official" ? { source: { in: ["nse-announcements-rss", "bse-announcements"] } } : {}),
+    ...(selection.automatic ? { relevanceStatus: "keep" as const, publishedAt: { gte: new Date(Date.now() - 48 * 3600000), lte: new Date(Date.now() + 300000) } } : {}),
+  };
   const failures: { feedItemId: string; code: string; httpStatus?: number }[] = [];
   let cursor: { id: string; publishedAt: Date | null } | undefined;
   while (counts.attempted < limit) {
     signal?.throwIfAborted();
     const items = await db.feedItem.findMany({
-      where: { ...eligible, ...(feedItemId ? { id: feedItemId } : {}), ...(cursor ? { AND: [...eligible.AND, cursor.publishedAt ? { OR: [{ publishedAt: { lt: cursor.publishedAt } }, { publishedAt: cursor.publishedAt, id: { lt: cursor.id } }, { publishedAt: null }] } : { publishedAt: null, id: { lt: cursor.id } }] } : {}) },
+      where: { ...selectionWhere, ...(feedItemId ? { id: feedItemId } : {}), ...(cursor ? { AND: [...eligible.AND, cursor.publishedAt ? { OR: [{ publishedAt: { lt: cursor.publishedAt } }, { publishedAt: cursor.publishedAt, id: { lt: cursor.id } }, { publishedAt: null }] } : { publishedAt: null, id: { lt: cursor.id } }] } : {}) },
       include: { instrument: true }, orderBy: [{ publishedAt: { sort: "desc", nulls: "last" } }, { id: "desc" }], take: 50,
     });
     if (!items.length) break;
@@ -68,7 +73,7 @@ export async function analyzeStoredAnnouncements(db: PrismaClient, provider: Res
         if (!parsed.success) throw new ResearchError("invalid_research_output");
         const assessment = parsed.data;
         const inserted = await db.$transaction(async (tx) => {
-          const current = await tx.feedItem.findFirst({ where: { ...eligible, id: item.id }, include: { instrument: true } });
+          const current = await tx.feedItem.findFirst({ where: { ...selectionWhere, id: item.id }, include: { instrument: true } });
           if (!current || inputHash(buildResearchInput(current)) !== hash) return false;
           const written = await tx.feedResearch.createMany({
             data: [{

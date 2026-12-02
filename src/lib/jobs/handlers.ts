@@ -25,7 +25,7 @@ import { MarketDataError } from "../market-data/provider";
 
 import { followUpPayload, updateResearchFollowUps } from "../research/followups";
 
-export const JOB_KINDS = ["announcements.research-item", "sources.collect", "research.followups", "prices.collect", "database.check", "announcements.fetch", "announcements.match", "announcements.filter", "announcements.analyze", "announcements.pipeline", "movements.research", "briefings.morning", "briefings.closing", "briefings.reassess"] as const;
+export const JOB_KINDS = ["news.pipeline", "announcements.research-item", "sources.collect", "research.followups", "prices.collect", "database.check", "announcements.fetch", "announcements.match", "announcements.filter", "announcements.analyze", "announcements.pipeline", "movements.research", "briefings.morning", "briefings.closing", "briefings.reassess"] as const;
 const itemResearchPayload = z.object({ feedItemId: z.string().uuid() }).strict();
 const sourcePayload = z.object({ sourceId: z.string().min(1).max(100) }).strict();
 const emptyPayload = z.object({}).strict();
@@ -36,7 +36,7 @@ const briefingPayload = z.object({ sessionDate: z.string().date() }).strict();
 
 export function validateJobPayload(kind: string, payload: unknown) {
   if (!(JOB_KINDS as readonly string[]).includes(kind)) throw new JobError("UNSUPPORTED_JOB_KIND", true);
-  const result = (kind === "announcements.research-item" ? itemResearchPayload : kind === "sources.collect" ? sourcePayload : kind === "research.followups" ? followUpPayload : kind === "prices.collect" ? priceJobSchema : ["briefings.morning", "briefings.closing", "briefings.reassess"].includes(kind) ? briefingPayload : kind === "movements.research" ? movementPayload : kind === "announcements.pipeline" ? pipelinePayload : kind === "announcements.analyze" ? analysisPayload : emptyPayload).safeParse(payload);
+  const result = (kind === "announcements.research-item" ? itemResearchPayload : kind === "sources.collect" ? sourcePayload : kind === "research.followups" ? followUpPayload : kind === "prices.collect" ? priceJobSchema : ["briefings.morning", "briefings.closing", "briefings.reassess"].includes(kind) ? briefingPayload : kind === "movements.research" ? movementPayload : ["announcements.pipeline", "news.pipeline"].includes(kind) ? pipelinePayload : kind === "announcements.analyze" ? analysisPayload : emptyPayload).safeParse(payload);
   if (!result.success) throw new JobError("INVALID_JOB_PAYLOAD", true);
   return result.data;
 }
@@ -121,6 +121,11 @@ export function createJobHandlers(db: PrismaClient, stages: PipelineStages = cre
         throw error;
       }
       signal.throwIfAborted();
+    },
+    "news.pipeline": async (job, signal) => {
+      const payload = pipelinePayload.safeParse(job.payload);
+      if (!payload.success) throw new JobError("INVALID_JOB_PAYLOAD", true);
+      await runAnnouncementPipeline(createPipelineStages(db, "news"), payload.data, signal);
     },
     "announcements.pipeline": async (job, signal) => {
       // Validate before any network or database side effects.

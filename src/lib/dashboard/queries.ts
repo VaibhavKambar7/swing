@@ -6,7 +6,7 @@ import { feedbackForVersion } from "./feedback";
 
 export const inboxFiltersSchema = z.object({
   scope: z.enum(["universe", "unmatched", "all"]).default("universe"),
-  kind: z.enum(["all", "announcement", "movement"]).default("all"),
+  kind: z.enum(["all", "announcement", "movement", "news"]).default("all"),
   classification: z.enum(["all", "INVESTIGATE", "WATCH", "IGNORE", "PENDING"]).default("all"),
   stock: z.string().trim().max(30).regex(/^[a-zA-Z0-9&_.-]*$/).transform((v) => v.toUpperCase()).default(""),
   read: z.enum(["all", "unread", "read"]).default("all"),
@@ -17,7 +17,7 @@ export type InboxItem = {
   id: string; kind: "announcement" | "movement"; title: string; symbol: string | null;
   classification: "INVESTIGATE" | "WATCH" | "IGNORE" | "PENDING";
   isRead: boolean; readVersion: string; instrumentId: string | null;
-  relevance: string; summary: string | null; recordedAt: Date; eventAt: Date | null; changePct: string | null;
+  source?: string | null; relevance: string; summary: string | null; recordedAt: Date; eventAt: Date | null; changePct: string | null;
 };
 // Latest assessment wins, including filters: a past INVESTIGATE must not match
 // an item whose latest research is IGNORE. Values are parameterized below.
@@ -46,17 +46,22 @@ export const inActiveUniverseSql = Prisma.sql`EXISTS (SELECT 1 FROM instruments 
   WHERE u.id::text = inbox."instrumentId" AND u.exchange = 'NSE'
     AND u.kind = 'equity' AND u.active AND u.in_universe)`;
 
+const newsItemSql = Prisma.sql`EXISTS (SELECT 1 FROM feed_items n WHERE n.id = inbox.id::uuid
+  AND inbox.kind = 'announcement' AND n.source LIKE 'news-search:%')`;
+
 export async function getInbox(db: PrismaClient, filters: InboxFilters, size = 25) {
   filters = inboxFiltersSchema.parse(filters);
   z.number().int().min(1).max(50).parse(size);
   const scope = filters.scope ?? "universe";
   const where = Prisma.sql`WHERE (${scope} = 'all' OR (${scope} = 'universe' AND ${inActiveUniverseSql}) OR (${scope} = 'unmatched' AND NOT ${inActiveUniverseSql}))
-    AND (${filters.kind} = 'all' OR kind = ${filters.kind})
+    AND (${filters.kind} = 'all' OR (${filters.kind} = 'movement' AND kind = 'movement')
+      OR (${filters.kind} = 'news' AND ${newsItemSql})
+      OR (${filters.kind} = 'announcement' AND kind = 'announcement' AND NOT ${newsItemSql}))
     AND (${filters.classification} = 'all' OR classification = ${filters.classification})
     AND (${filters.stock} = '' OR symbol = ${filters.stock})
     AND (${filters.read} = 'all' OR "isRead" = (${filters.read} = 'read'))`;
   const [items, counts] = await db.$transaction([
-    db.$queryRaw<InboxItem[]>(Prisma.sql`WITH inbox AS (${inboxSql}) SELECT * FROM inbox ${where}
+    db.$queryRaw<InboxItem[]>(Prisma.sql`WITH inbox AS (${inboxSql}) SELECT inbox.*, (SELECT source FROM feed_items f WHERE f.id = inbox.id::uuid AND inbox.kind = 'announcement') AS source FROM inbox ${where}
       ORDER BY "recordedAt" DESC, kind, id DESC LIMIT ${size} OFFSET ${(filters.page - 1) * size}`),
     db.$queryRaw<{ total: bigint }[]>(Prisma.sql`WITH inbox AS (${inboxSql}) SELECT count(*) AS total FROM inbox ${where}`),
   ], { isolationLevel: "RepeatableRead" });
@@ -130,6 +135,7 @@ async function readResearchDetail(db: Prisma.TransactionClient, kind: string, id
       ...reviewState(item.readStates, currentVersion),
       feedback: feedbackForVersion(item.researchFeedback, currentVersion),
       id, kind: "announcement" as const, title: item.title, symbol: item.instrument?.symbol ?? "Unmatched issuer", sourceText: item.description,
+      sourceKind: item.source.startsWith("news-search:") ? "news" as const : "announcement" as const,
       marketContext: null,
       facts: { "Published": item.publishedAt, "Discovered": item.discoveredAt, "Match checked": item.matchCheckedAt, "Filter checked": item.relevanceCheckedAt },
       meta: { "Issuer matching": item.matchStatus, "Relevance": item.relevanceStatus, "Filter reason": item.relevanceReason ?? "Not assessed", "Source": item.source },
@@ -147,6 +153,7 @@ async function readResearchDetail(db: Prisma.TransactionClient, kind: string, id
     ...reviewState(item.readStates, currentVersion),
     feedback: feedbackForVersion(item.researchFeedback, currentVersion),
     id, kind: "movement" as const, title: `${item.instrument.symbol} · observed price movement`, symbol: item.instrument.symbol, sourceText: null,
+    sourceKind: "movement" as const,
     marketContext: item.context && typeof item.context === "object" && !Array.isArray(item.context) ? item.context.marketContext : null,
     facts: { "Observed": item.observedAt, "Reference time": item.windowStart, "Stored": item.createdAt },
     meta: { "Change": item.priceChangePct ? `${item.priceChangePct.toFixed(2)}%` : "Unavailable", "Observed price": item.price?.toString() ?? "Unavailable", "Reference price": item.referencePrice?.toString() ?? "Unavailable", "Detector": item.detectorVersion },

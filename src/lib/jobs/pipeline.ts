@@ -8,12 +8,12 @@ import { createBudgetedResearchProvider } from "../research/provider";
 import { ResearchError } from "../research/schema";
 import { JobError } from "./queue";
 
-export function createPipelineStages(db: PrismaClient): PipelineStages {
+export function createPipelineStages(db: PrismaClient, scope: "official" | "news" = "official"): PipelineStages {
   return {
-    fetch: async (signal?: AbortSignal) => collectEnabledSources(db, signal),
-    match: () => matchStoredAnnouncements(db),
+    fetch: async (signal?: AbortSignal) => collectEnabledSources(db, signal, scope),
+    match: () => matchStoredAnnouncements(db, scope === "news"),
     filter: () => filterStoredAnnouncements(db),
-    analyze: (limit: number, signal?: AbortSignal) => analyzeStoredAnnouncements(db, createBudgetedResearchProvider(db), limit, signal),
+    analyze: (limit: number, signal?: AbortSignal) => analyzeStoredAnnouncements(db, createBudgetedResearchProvider(db), limit, signal, undefined, { scope, automatic: true }),
   };
 }
 export type PipelineStages = {

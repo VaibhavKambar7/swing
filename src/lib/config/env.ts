@@ -16,6 +16,7 @@ const envSchema = z.object({
   WORKER_HEARTBEAT_MS: z.coerce.number().int().min(1000).max(60000).default(10000),
   WORKER_JOB_POLL_MS: z.coerce.number().int().min(500).max(60000).default(2000),
   WORKER_SCHEDULER_ENABLED: z.enum(["true", "false"]).default("false").transform((value) => value === "true"),
+  WORKER_NEWS_ENABLED: z.enum(["true", "false"]).default("false").transform((value) => value === "true"),
   WORKER_SCHEDULER_TICK_MS: z.coerce.number().int().min(1000).max(60000).default(10000),
   WORKER_SCHEDULER_AI_ENABLED: z.enum(["true", "false"]).default("false").transform((value) => value === "true"),
   AI_DAILY_ASSESSMENT_LIMIT: z.coerce.number().int().min(0).max(10000).default(10),

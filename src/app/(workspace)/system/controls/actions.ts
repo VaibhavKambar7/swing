@@ -17,7 +17,7 @@ export async function submitJob(form: FormData) {
       : kind === "sources.collect" ? { sourceId: form.get("sourceId") }
       : kind === "movements.research" ? { signalId: form.get("signalId"), analyze }
       : kind.startsWith("briefings.") ? { sessionDate: form.get("sessionDate") }
-      : kind === "announcements.pipeline" ? { analyze, analysisLimit: limit }
+      : ["announcements.pipeline", "news.pipeline"].includes(kind) ? { analyze, analysisLimit: limit }
       : ["announcements.analyze", "research.followups"].includes(kind) ? { limit } : {};
     if (form.get("confirm") !== "yes") throw new Error();
     const payload = validateJobPayload(kind, input);
