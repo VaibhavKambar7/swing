@@ -2,6 +2,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import type { InboxItem, InboxFilters } from "../../lib/dashboard/queries";
 import { RefreshButton } from "./navigation";
+import { ClickableRow } from "./clickable-row";
 export function time(value: Date | string | null | undefined) {
   if (!value) return "Not recorded";
   const at = new Date(value);
@@ -26,12 +27,12 @@ export function Unavailable() {
 }
 export function InboxTable({ items, compact = false }: { items: InboxItem[]; compact?: boolean }) {
   if (!items.length) return <Empty title="Nothing here yet">No records match this view. New announcements and recorded price movements will appear here after collection.</Empty>;
-  return <div className="table-scroll"><table><thead><tr><th>Stock / source</th><th>Research item</th><th>Priority</th>{!compact && <th>Recorded</th>}<th><span className="sr-only">Details</span></th></tr></thead><tbody>{items.map((item) => <tr key={`${item.kind}:${item.id}`} className={item.isRead ? "" : "unread-row"}>
+  return <div className="table-scroll"><table><thead><tr><th>Stock / source</th><th>Research item</th><th>Priority</th>{!compact && <th>Recorded</th>}<th><span className="sr-only">Details</span></th></tr></thead><tbody>{items.map((item) => <ClickableRow key={`${item.kind}:${item.id}`} href={`/inbox/${item.kind}/${item.id}`} className={item.isRead ? "" : "unread-row"}>
     <td><span className="stock-symbol">{item.symbol ?? "Unmatched"}</span><span className="cell-caption">{item.kind === "movement" ? "Price movement" : item.source?.startsWith("news-search:") ? "News · unverified" : "Announcement"}</span></td>
     <td className="title-cell">{!item.isRead && <span className="review-label unread">Unread</span>}<Link className="item-title" href={`/inbox/${item.kind}/${item.id}`}>{item.title}</Link>{item.summary ? <p className="row-summary">{item.summary}</p> : <span className="cell-caption">{item.relevance === "routine" ? "Routine notice · retained in inbox" : "No stored research assessment"}</span>}{item.changePct && <span className={`change ${Number(item.changePct) >= 0 ? "positive" : "negative"}`}>{Number(item.changePct) >= 0 ? "+" : ""}{Number(item.changePct).toFixed(2)}% observed move</span>}</td>
     <td><Badge value={item.classification} /></td>{!compact && <td className="time-cell">{time(item.recordedAt)}</td>}
     <td><Link className="arrow-link" href={`/inbox/${item.kind}/${item.id}`} aria-label={`Open ${item.title}`}>↗</Link></td>
-  </tr>)}</tbody></table></div>;
+  </ClickableRow>)}</tbody></table></div>;
 }
 export function inboxUrl(filters: InboxFilters, page: number) {
   return `/inbox?${new URLSearchParams({ scope: filters.scope ?? "universe", kind: filters.kind, classification: filters.classification, stock: filters.stock, read: filters.read, page: String(page) })}`;
