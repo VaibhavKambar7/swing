@@ -82,7 +82,7 @@ export function ActivityMonitor() {
     };
   }, [path, retry, router]);
   return <div className="activity-monitor" aria-live="polite">
-    <Link className="text-link" href="/alerts?read=unread">{activity ? `${activity.unreadAlerts} unread alerts` : "Alerts"}</Link>
+    <Link className="text-link" href="/alerts">{activity ? `${activity.unreadAlerts} unread alerts` : "Alerts"}</Link>
     <span className="activity-state">{connection === "checking" ? "Checking updates…" : connection === "down" ? "Update checks unavailable" : pending ? "Refreshing…" : "Checking every 30s"}</span>
     {hasUpdates && <button className="button secondary" disabled={pending} onClick={() => { start(() => router.refresh()); setHasUpdates(false); dirty.current = false; }}>Refresh to see updates</button>}
     {connection === "down" && <button className="button secondary" onClick={() => setRetry((v) => v + 1)}>Retry updates</button>}

@@ -15,8 +15,10 @@
   --alert-border-strong: #4a5743;
   --alert-row-hover: #1f261c;
   --alert-table-head: #1d241a;
-  --alert-unread-bg: #223126;
-  --alert-unread-hover: #293c2e;
+  --alert-read-bg: #151b13;
+  --alert-read-hover: #1f281c;
+  --alert-unread-bg: #28422f;
+  --alert-unread-hover: #31503a;
   --alert-dot: #9be0bb;
   --alert-dot-ring: #3e5c46;
   --alert-top-bg: linear-gradient(135deg, #222b1d 0%, #1a2217 56%, #142019 100%);
@@ -65,8 +67,10 @@
   --alert-border-strong: #c7b99e;
   --alert-row-hover: #f5eedf;
   --alert-table-head: #f4eddf;
-  --alert-unread-bg: #edf4e8;
-  --alert-unread-hover: #e3eedc;
+  --alert-read-bg: #fffaf0;
+  --alert-read-hover: #f5eedf;
+  --alert-unread-bg: #e1f1e1;
+  --alert-unread-hover: #d4e9d6;
   --alert-dot: #1f5c40;
   --alert-dot-ring: #b7d6c0;
   --alert-top-bg: linear-gradient(135deg, #f8f0dc 0%, #fffaf0 55%, #edf4e6 100%);
@@ -364,6 +368,14 @@
 
 .tableWrap tbody tr:hover {
   background: var(--alert-row-hover);
+}
+
+.tableWrap tbody tr.readRow {
+  background: var(--alert-read-bg);
+}
+
+.tableWrap tbody tr.readRow:hover {
+  background: var(--alert-read-hover);
 }
 
 .tableWrap tbody tr.unreadRow {

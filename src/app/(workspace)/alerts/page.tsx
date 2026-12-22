@@ -40,11 +40,11 @@ function AlertTable({ items, showReason = false }: { items: FrontendAlert[]; sho
 }
 
 export default async function Alerts({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
-  const parsed = alertFiltersSchema.safeParse(await searchParams);
+  const parsed = alertFiltersSchema.safeParse({ ...(await searchParams), read: "all" });
   if (!parsed.success) return <div className={styles.alertsPage}><Header title="Alerts" description="Your frontend alert feed." /><Empty title="Invalid filters"><Link href="/alerts">Reset filters</Link></Empty></div>;
   const filters = parsed.data;
   const loaded = await loadRead(() => getFrontendAlerts(getDatabase(), filters));
-  const pageUrl = (page: number) => `/alerts?${new URLSearchParams({ read: filters.read, page: String(page) })}`;
+  const pageUrl = (page: number) => `/alerts?${new URLSearchParams({ page: String(page) })}`;
   let content: ReactNode;
   if (!loaded.ok) {
     content = <Unavailable />;
@@ -66,7 +66,7 @@ export default async function Alerts({ searchParams }: { searchParams: Promise<R
         </section>}
         {regularItems.length > 0 && <section className={styles.section} aria-labelledby="regular-alerts-heading">
           <div className={styles.sectionHead}>
-            <div><span className={styles.sectionEyebrow}>{topItems.length ? "Regular list" : "Alerts"}</span><h2 id="regular-alerts-heading" className={styles.sectionTitle}>{topItems.length ? "All other alerts" : "Newest alerts first"}</h2><p className={styles.sectionNote}>{loaded.data.total} alerts in this view · {loaded.data.unread} unread across your selected categories. Preferences, history and read filters apply to the full paginated list.</p></div>
+            <div><span className={styles.sectionEyebrow}>{topItems.length ? "Regular list" : "Alerts"}</span><h2 id="regular-alerts-heading" className={styles.sectionTitle}>{topItems.length ? "All other alerts" : "Newest alerts first"}</h2><p className={styles.sectionNote}>{loaded.data.total} alerts in this view · {loaded.data.unread} unread across your selected categories. Read and unread alerts are shown together in priority and date order.</p></div>
             <span className={styles.sectionCount}>{regularItems.length} on this page</span>
           </div>
           <AlertTable items={regularItems} />
@@ -77,7 +77,7 @@ export default async function Alerts({ searchParams }: { searchParams: Promise<R
   }
   return <div className={styles.alertsPage}>
     <Header title="Alerts" description="Research and reports selected by your saved preferences." />
-    <form className={styles.filters} method="GET" action="/alerts"><label>Review state<select name="read" defaultValue={filters.read}><option value="all">All alerts</option><option value="unread">Unread</option><option value="read">Read</option></select></label><button className="button primary" type="submit">Apply</button><Link className={styles.preferencesLink} href="/settings">Alert preferences ↗</Link></form>
+    <div className={styles.filters}><Link className={styles.preferencesLink} href="/settings">Alert preferences ↗</Link></div>
     {content}
     {/* Legacy alert feed note retained reversibly: <Note>Alerts appear from stored records when you load or refresh. Preferences affect this feed; they do not delete source records or stop background research. Email and Telegram are not used. Top priority is limited to recent official filings with documented contract or operating-result evidence; every other alert remains available in the paginated regular list.</Note> */}
   </div>;

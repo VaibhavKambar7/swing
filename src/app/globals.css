@@ -248,3 +248,37 @@ textarea:focus-visible {
     padding: 24px 32px 22px;
   }
 }
+
+:root {
+  --read-row-bg: #10161f;
+  --read-row-hover: #151f2b;
+  --unread-row-bg: #183325;
+  --unread-row-hover: #204130;
+}
+
+:root[data-theme="light"] {
+  --read-row-bg: #fffdf7;
+  --read-row-hover: #f3eee2;
+  --unread-row-bg: #e2f1e3;
+  --unread-row-hover: #d6e9d8;
+}
+
+.read-row {
+  background: var(--read-row-bg);
+}
+
+.read-row:hover {
+  background: var(--read-row-hover);
+}
+
+.unread-row {
+  background: var(--unread-row-bg);
+}
+
+.unread-row:hover {
+  background: var(--unread-row-hover);
+}
+
+.unread-row > td:first-child {
+  box-shadow: inset 3px 0 0 var(--accent);
+}
