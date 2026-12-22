@@ -18,6 +18,7 @@ import { schedulePostOpen } from "../lib/briefings/post-open";
 import { schedulePriceCollection } from "../lib/market-data/scheduler";
 
 import { scheduleResearchFollowUps } from "../lib/research/followups";
+import { scheduleIpoRefresh } from "../lib/ipo/source";
 
 const env = getEnv();
 const startedAt = new Date().toISOString();
@@ -51,6 +52,8 @@ function runtimeStatus() {
     priceMonitoring: { enabled: env.WORKER_SCHEDULER_ENABLED && env.WORKER_PRICES_ENABLED, symbols: env.WORKER_PRICE_SYMBOLS, batchSize: env.WORKER_PRICE_BATCH_SIZE, slotMs: env.WORKER_PRICE_SLOT_MS, requestIntervalMs: env.WORKER_PRICE_REQUEST_INTERVAL_MS },
     newsMonitoringEnabled: env.WORKER_SCHEDULER_ENABLED && env.WORKER_NEWS_ENABLED,
     followUpsEnabled: env.WORKER_SCHEDULER_ENABLED && env.WORKER_FOLLOWUPS_ENABLED,
+    ipoMonitoringEnabled: env.WORKER_SCHEDULER_ENABLED && env.WORKER_IPO_ENABLED,
+    ipoAiEnabled: env.WORKER_SCHEDULER_ENABLED && env.WORKER_IPO_ENABLED && env.WORKER_IPO_AI_ENABLED,
     lastDatabaseCheckAt: lastCheckedAt ? new Date(lastCheckedAt).toISOString() : null,
     lastJobPollAt: lastJobPollAt ? new Date(lastJobPollAt).toISOString() : null,
     lastSchedulerTickAt: lastSchedulerTickAt ? new Date(lastSchedulerTickAt).toISOString() : null,
@@ -70,11 +73,13 @@ function scheduleTick() {
       env.WORKER_PRICES_ENABLED ? schedulePriceCollection(getDatabase(), calendar, env.WORKER_PRICE_SYMBOLS, env.WORKER_PRICE_HISTORY_DAYS, now, env.WORKER_PRICE_BATCH_SIZE, env.WORKER_PRICE_REQUEST_INTERVAL_MS, env.WORKER_PRICE_SLOT_MS) : Promise.resolve({ enqueued: 0 }),
       env.WORKER_POSTOPEN_ENABLED ? schedulePostOpen(getDatabase(), calendar, now) : Promise.resolve({ status: "disabled" as const }),
       env.WORKER_NEWS_ENABLED ? scheduleNewsRun(getDatabase(), calendar, { analyze: env.WORKER_SCHEDULER_AI_ENABLED, analysisLimit: env.WORKER_SCHEDULER_AI_LIMIT }, now) : Promise.resolve({ status: "disabled" as const }),
+      env.WORKER_IPO_ENABLED ? scheduleIpoRefresh(getDatabase(), now, { analyze: env.WORKER_IPO_AI_ENABLED }) : Promise.resolve({ status: "disabled" as const }),
     ]);
-  }).then(([result, briefing, closing, followUps, prices, postOpen, news]) => {
+  }).then(([result, briefing, closing, followUps, prices, postOpen, news, ipo]) => {
     schedulerUp = true;
     lastSchedulerTickAt = Date.now(); schedulerErrorCode = null;
     if (news.status === "enqueued") log("news_pipeline_scheduled", news);
+    if (ipo.status === "enqueued") log("ipo_refresh_scheduled", ipo);
     if (result.status === "enqueued") log("pipeline_scheduled", result);
     if (briefing.status === "enqueued") log("morning_briefing_scheduled", briefing);
     if (closing.status === "enqueued") log("closing_briefing_scheduled", closing);

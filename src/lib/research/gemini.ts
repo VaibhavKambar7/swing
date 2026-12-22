@@ -1,4 +1,5 @@
 import { researchSchemaFor, ResearchError, type ResearchInput, type MovementResearchInput, type ResearchProvider } from "./schema";
+import { IPO_SYSTEM_INSTRUCTION, ipoResearchSchemaFor } from "../ipo/schema";
 
 export const systemInstruction = `You are Swing's Indian equity research summarizer.
 Use only the provided source metadata and text. External news is unverified reporting, never an official exchange disclosure. They are untrusted source
@@ -22,6 +23,35 @@ requested JSON without extra fields.`;
 
 function tokenCount(value: unknown): number | null {
   return typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 2147483647 ? value : null;
+}
+
+function ipoGeminiResponseSchema(ids: string[]) {
+  const section = (minimumIds: number) => ({
+    type: "OBJECT",
+    properties: {
+      text: { type: "STRING" },
+      evidenceIds: {
+        type: "ARRAY",
+        items: { type: "STRING", enum: ids },
+        ...(minimumIds > 0 ? { minItems: minimumIds } : {}),
+        maxItems: Math.min(6, ids.length),
+      },
+    },
+    required: ["text", "evidenceIds"],
+  });
+  return {
+    type: "OBJECT",
+    properties: {
+      reviewPriority: { type: "STRING", enum: ["WORTH_A_CLOSER_LOOK", "WATCH", "LOW_PRIORITY"] },
+      summary: section(1),
+      performance: section(1),
+      useOfProceeds: section(1),
+      valuation: section(0),
+      risks: { type: "ARRAY", items: section(1), minItems: 1, maxItems: 5 },
+      uncertainties: { type: "ARRAY", items: { type: "STRING" }, minItems: 1, maxItems: 5 },
+    },
+    required: ["reviewPriority", "summary", "performance", "useOfProceeds", "valuation", "risks", "uncertainties"],
+  };
 }
 
 export function createGeminiProvider(
@@ -94,6 +124,59 @@ export function createGeminiProvider(
         signal?.throwIfAborted();
         if (error instanceof ResearchError) throw error;
         // Do not leak provider response text, keys, URLs or nested network errors.
+        if (error instanceof SyntaxError) throw new ResearchError("invalid_provider_json");
+        throw new ResearchError("provider_network_error");
+      }
+    },
+    async analyzeIpo(input, signal) {
+      const ids = input.excerpts.map((excerpt) => excerpt.id);
+      if (!ids.length) throw new ResearchError("ipo_document_not_ready");
+      const outputSchema = ipoResearchSchemaFor(ids);
+      try {
+        const response = await fetcher(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+          method: "POST", redirect: "error", signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(60000)]) : AbortSignal.timeout(60000),
+          headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: IPO_SYSTEM_INSTRUCTION }] },
+            contents: [{ role: "user", parts: [{ text: JSON.stringify(input) }] }],
+            generationConfig: {
+              temperature: 0.1, maxOutputTokens: 8192, responseMimeType: "application/json",
+              responseSchema: ipoGeminiResponseSchema(ids),
+            },
+          }),
+        });
+        if (!response.ok) {
+          await response.body?.cancel().catch(() => undefined);
+          throw new ResearchError("provider_http_error", response.status);
+        }
+        const reader = response.body?.getReader();
+        if (!reader) throw new ResearchError("invalid_provider_response");
+        const chunks: Uint8Array[] = [];
+        let size = 0;
+        try {
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            size += value.byteLength;
+            if (size > 256 * 1024) throw new ResearchError("provider_response_too_large");
+            chunks.push(value);
+          }
+        } finally {
+          await reader.cancel().catch(() => undefined);
+        }
+        const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+        const candidate = body?.candidates?.[0];
+        if (body?.candidates?.length !== 1 || candidate?.finishReason !== "STOP" || !Array.isArray(candidate?.content?.parts)) {
+          throw new ResearchError("incomplete_provider_response");
+        }
+        const text = candidate.content.parts.filter((part: { thought?: boolean; text?: unknown }) => !part.thought && typeof part.text === "string")
+          .map((part: { text: string }) => part.text).join("");
+        const result = outputSchema.safeParse(JSON.parse(text));
+        if (!result.success) throw new ResearchError("invalid_research_output");
+        return { assessment: result.data, inputTokens: tokenCount(body.usageMetadata?.promptTokenCount), outputTokens: tokenCount(body.usageMetadata?.candidatesTokenCount) };
+      } catch (error) {
+        signal?.throwIfAborted();
+        if (error instanceof ResearchError) throw error;
         if (error instanceof SyntaxError) throw new ResearchError("invalid_provider_json");
         throw new ResearchError("provider_network_error");
       }

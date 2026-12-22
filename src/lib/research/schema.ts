@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { IpoResearchAssessment, IpoResearchInput } from "../ipo/schema";
 
 export const RESEARCH_PROMPT_VERSION = "announcement-research-v2";
 const sentence = z.string().trim().min(1).max(2000);
@@ -28,6 +29,13 @@ export type ResearchResult = {
   inputTokens: number | null;
   outputTokens: number | null;
 };
+export type IpoResearchResult = {
+  provider?: string;
+  model?: string;
+  assessment: IpoResearchAssessment;
+  inputTokens: number | null;
+  outputTokens: number | null;
+};
 export type MovementResearchInput = {
   stock: { exchange: string; symbol: string; name: string };
   movement: { signalId: string; observedAt: string; referenceAt: string; price: string; referencePrice: string; changePct: string; priceAgeAtResearchSeconds: number; source: string; providerSymbol: string; delayStatus: string; sourceSnapshotIds: string[] };
@@ -41,6 +49,7 @@ export type ResearchProvider = {
   name: string;
   model: string;
   analyze(input: ResearchInput | MovementResearchInput, signal?: AbortSignal): Promise<ResearchResult>;
+  analyzeIpo?(input: IpoResearchInput, signal?: AbortSignal): Promise<IpoResearchResult>;
 };
 
 export class ResearchError extends Error {

@@ -8,7 +8,7 @@ import { filterStoredAnnouncements } from "../announcements/filter";
 import { analyzeStoredAnnouncements } from "../research/analyze";
 import { createBudgetedResearchProvider } from "../research/provider";
 import { ResearchError } from "../research/schema";
-import { JobError } from "./queue";
+import { enqueueJob, JobError } from "./queue";
 import type { JobHandler, JobHandlers } from "./runner";
 import { createPipelineStages, runAnnouncementPipeline, type PipelineStages } from "./pipeline";
 import { researchMovement } from "../research/movement";
@@ -24,8 +24,12 @@ import { createMarketProvider } from "../market-data/registry";
 import { MarketDataError } from "../market-data/provider";
 
 import { followUpPayload, updateResearchFollowUps } from "../research/followups";
+import { fetchAndExtractIssueDocument, IpoDocumentError } from "../ipo/documents";
+import { analyzeIpoDocument } from "../ipo/research";
+import { IpoSourceError, refreshIpoSource } from "../ipo/source";
+import { marketDate } from "../market/calendar";
 
-export const JOB_KINDS = ["news.pipeline", "announcements.research-item", "sources.collect", "research.followups", "prices.collect", "database.check", "announcements.fetch", "announcements.match", "announcements.filter", "announcements.analyze", "announcements.pipeline", "movements.research", "briefings.morning", "briefings.closing", "briefings.reassess"] as const;
+export const JOB_KINDS = ["news.pipeline", "announcements.research-item", "sources.collect", "research.followups", "prices.collect", "database.check", "announcements.fetch", "announcements.match", "announcements.filter", "announcements.analyze", "announcements.pipeline", "movements.research", "briefings.morning", "briefings.closing", "briefings.reassess", "ipo.source.refresh", "ipo.document.fetch", "ipo.analyze"] as const;
 const itemResearchPayload = z.object({ feedItemId: z.string().uuid() }).strict();
 const sourcePayload = z.object({ sourceId: z.string().min(1).max(100) }).strict();
 const emptyPayload = z.object({}).strict();
@@ -33,10 +37,14 @@ const analysisPayload = z.object({ limit: z.number().int().min(1).max(20).defaul
 const pipelinePayload = z.object({ analyze: z.boolean().default(false), analysisLimit: z.number().int().min(1).max(20).default(1) }).strict();
 const movementPayload = z.object({ signalId: z.string().uuid(), analyze: z.boolean().default(false) }).strict();
 const briefingPayload = z.object({ sessionDate: z.string().date() }).strict();
+const ipoSourcePayload = z.object({ analyze: z.boolean().default(false) }).strict();
+const ipoDocumentPayload = z.object({ documentId: z.string().uuid(), analyze: z.boolean().default(false) }).strict();
+const ipoAnalyzePayload = z.object({ documentId: z.string().uuid() }).strict();
+const aiConfigurationErrors = ["missing_gemini_api_key", "invalid_gemini_model", "missing_groq_api_key", "invalid_groq_model", "invalid_research_provider", "invalid_fallback_provider"];
 
 export function validateJobPayload(kind: string, payload: unknown) {
   if (!(JOB_KINDS as readonly string[]).includes(kind)) throw new JobError("UNSUPPORTED_JOB_KIND", true);
-  const result = (kind === "announcements.research-item" ? itemResearchPayload : kind === "sources.collect" ? sourcePayload : kind === "research.followups" ? followUpPayload : kind === "prices.collect" ? priceJobSchema : ["briefings.morning", "briefings.closing", "briefings.reassess"].includes(kind) ? briefingPayload : kind === "movements.research" ? movementPayload : ["announcements.pipeline", "news.pipeline"].includes(kind) ? pipelinePayload : kind === "announcements.analyze" ? analysisPayload : emptyPayload).safeParse(payload);
+  const result = (kind === "announcements.research-item" ? itemResearchPayload : kind === "sources.collect" ? sourcePayload : kind === "research.followups" ? followUpPayload : kind === "prices.collect" ? priceJobSchema : ["briefings.morning", "briefings.closing", "briefings.reassess"].includes(kind) ? briefingPayload : kind === "movements.research" ? movementPayload : ["announcements.pipeline", "news.pipeline"].includes(kind) ? pipelinePayload : kind === "announcements.analyze" ? analysisPayload : kind === "ipo.source.refresh" ? ipoSourcePayload : kind === "ipo.document.fetch" ? ipoDocumentPayload : kind === "ipo.analyze" ? ipoAnalyzePayload : emptyPayload).safeParse(payload);
   if (!result.success) throw new JobError("INVALID_JOB_PAYLOAD", true);
   return result.data;
 }
@@ -143,5 +151,56 @@ export function createJobHandlers(db: PrismaClient, stages: PipelineStages = cre
       const result = await analyzeStoredAnnouncements(db, createBudgetedResearchProvider(db), payload.limit, signal);
       if (result.failed) throw new JobError("RESEARCH_ITEMS_FAILED");
     }),
+    "ipo.source.refresh": async (job, signal) => {
+      const payload = ipoSourcePayload.safeParse(job.payload);
+      if (!payload.success) throw new JobError("INVALID_JOB_PAYLOAD", true);
+      signal.throwIfAborted();
+      try {
+        await refreshIpoSource(db, { signal, at: new Date(), analyze: payload.data.analyze });
+      } catch (error) {
+        if (error instanceof IpoSourceError) throw new JobError(error.code, !error.retryable);
+        throw error;
+      }
+      signal.throwIfAborted();
+    },
+    "ipo.document.fetch": async (job, signal) => {
+      const payload = ipoDocumentPayload.safeParse(job.payload);
+      if (!payload.success) throw new JobError("INVALID_JOB_PAYLOAD", true);
+      signal.throwIfAborted();
+      const at = new Date();
+      try {
+        const result = await fetchAndExtractIssueDocument(db, payload.data.documentId, { signal, at });
+        signal.throwIfAborted();
+        if (payload.data.analyze && (result.status === "extracted" || result.status === "already_extracted") && result.contentVersion) {
+          await enqueueJob(db, {
+            kind: "ipo.analyze",
+            dedupeKey: `ipo:analyze:${payload.data.documentId}:${result.contentVersion}:${marketDate(at)}`,
+            payload: { documentId: payload.data.documentId },
+            maxAttempts: 3,
+          });
+        }
+      } catch (error) {
+        if (error instanceof IpoDocumentError) throw new JobError(error.code, !error.retryable);
+        throw error;
+      }
+      signal.throwIfAborted();
+    },
+    "ipo.analyze": async (job, signal) => {
+      const payload = ipoAnalyzePayload.safeParse(job.payload);
+      if (!payload.success) throw new JobError("INVALID_JOB_PAYLOAD", true);
+      signal.throwIfAborted();
+      let provider;
+      try { provider = createBudgetedResearchProvider(db); }
+      catch { throw new JobError("AI_CONFIGURATION_REQUIRED", true); }
+      try {
+        await analyzeIpoDocument(db, payload.data.documentId, provider, signal);
+      } catch (error) {
+        if (error instanceof ResearchAllowanceError) return;
+        if (error instanceof ResearchError && aiConfigurationErrors.includes(error.code)) throw new JobError("AI_CONFIGURATION_REQUIRED", true);
+        if (error instanceof ResearchError) throw new JobError(error.code === "invalid_research_output" ? "IPO_ANALYSIS_INVALID_OUTPUT" : "IPO_ANALYSIS_FAILED");
+        throw error;
+      }
+      signal.throwIfAborted();
+    },
   };
 }

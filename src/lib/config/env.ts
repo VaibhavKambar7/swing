@@ -33,6 +33,8 @@ const envSchema = z.object({
   WORKER_PRICE_REQUEST_INTERVAL_MS: z.coerce.number().int().min(250).max(60000).default(1000),
   WORKER_PRICE_HISTORY_DAYS: z.coerce.number().int().min(1).max(365).default(7),
   WORKER_POSTOPEN_ENABLED: z.enum(["true", "false"]).default("false").transform((value) => value === "true"),
+  WORKER_IPO_ENABLED: z.enum(["true", "false"]).default("false").transform((value) => value === "true"),
+  WORKER_IPO_AI_ENABLED: z.enum(["true", "false"]).default("false").transform((value) => value === "true"),
 });
 
 export type Env = z.infer<typeof envSchema>;

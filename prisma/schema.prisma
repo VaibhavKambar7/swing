@@ -656,3 +656,117 @@ model ResearchAllowanceUse {
   @@index([day, status], map: "research_allowance_day_idx")
   @@map("research_allowance_uses")
 }
+
+// Cached daily IPO source metadata; failed refreshes preserve the last good cache.
+model IpoSourceSnapshot {
+  source          String    @id
+  sourceUrl       String    @map("source_url")
+  lastAttemptAt   DateTime? @map("last_attempt_at") @db.Timestamptz(6)
+  lastSuccessAt   DateTime? @map("last_success_at") @db.Timestamptz(6)
+  sourceUpdatedAt DateTime? @map("source_updated_at") @db.Timestamptz(6)
+  contentHash     String?   @map("content_hash")
+  issueCount      Int       @default(0) @map("issue_count")
+  filingCount     Int       @default(0) @map("filing_count")
+  lastErrorCode   String?   @map("last_error_code")
+  updatedAt       DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  @@map("ipo_source_snapshots")
+}
+
+// Only validated issues with confirmed bidding open/close dates are stored.
+model IpoIssue {
+  id                String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  sourceId          String    @unique @map("source_id")
+  name              String
+  brand             String?
+  board             String
+  exchanges         Json      @db.JsonB
+  symbolNse         String?   @map("symbol_nse")
+  symbolBse         String?   @map("symbol_bse")
+  isin              String?
+  faceValue         Float?    @map("face_value") @db.DoublePrecision
+  priceBand         Json?     @map("price_band") @db.JsonB
+  issuePrice        Json?     @map("issue_price") @db.JsonB
+  lotSize           Int?      @map("lot_size")
+  minInvestment     Int?      @map("min_investment")
+  sharesOffered     BigInt?   @map("shares_offered")
+  dates             Json      @db.JsonB
+  openDate          DateTime  @map("open_date") @db.Date
+  closeDate         DateTime  @map("close_date") @db.Date
+  allotmentDate     DateTime? @map("allotment_date") @db.Date
+  listingDate       DateTime? @map("listing_date") @db.Date
+  sourceStatus      String    @map("source_status")
+  industry          String?
+  about             String?
+  rhpUrl            String?   @map("rhp_url")
+  drhpUrl           String?   @map("drhp_url")
+  trackerUrl        String?   @map("tracker_url")
+  firstSeenAt       DateTime  @default(now()) @map("first_seen_at") @db.Timestamptz(6)
+  lastSeenAt        DateTime  @default(now()) @map("last_seen_at") @db.Timestamptz(6)
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
+  documents         IpoDocument[]
+
+  @@index([openDate, closeDate], map: "ipo_issues_dates_idx")
+  @@map("ipo_issues")
+}
+
+// Selected official offer document and bounded, page-numbered extracted excerpts.
+model IpoDocument {
+  id             String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  issueId        String    @map("issue_id") @db.Uuid
+  url            String
+  fileUrl        String?   @map("file_url")
+  host           String
+  kind           String
+  title          String
+  filedOn        DateTime? @map("filed_on") @db.Date
+  urlHash        String    @map("url_hash")
+  isCurrent      Boolean   @default(true) @map("is_current")
+  status         String    @default("pending")
+  errorCode      String?   @map("error_code")
+  contentHash    String?   @map("content_hash")
+  contentVersion String?   @map("content_version")
+  extractVersion String?   @map("extract_version")
+  pageCount      Int?      @map("page_count")
+  excerptCount   Int       @default(0) @map("excerpt_count")
+  excerptChars   Int       @default(0) @map("excerpt_chars")
+  excerpts       Json      @default("[]") @db.JsonB
+  extractionMeta Json      @default("{}") @map("extraction_meta") @db.JsonB
+  byteSize       Int?      @map("byte_size")
+  fetchedAt      DateTime? @map("fetched_at") @db.Timestamptz(6)
+  extractedAt    DateTime? @map("extracted_at") @db.Timestamptz(6)
+  attempts       Int       @default(0)
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
+  issue          IpoIssue  @relation(fields: [issueId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "ipo_documents_issue_fk")
+  analyses       IpoAnalysis[]
+
+  @@unique([issueId, urlHash], map: "ipo_documents_issue_url_unique")
+  @@index([issueId, isCurrent], map: "ipo_documents_current_idx")
+  @@index([status], map: "ipo_documents_status_idx")
+  @@map("ipo_documents")
+}
+
+// Validated assessments keyed to a document content/extraction version.
+model IpoAnalysis {
+  id              String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  documentId      String      @map("document_id") @db.Uuid
+  documentVersion String      @map("document_version")
+  provider        String
+  model           String
+  promptVersion   String      @map("prompt_version")
+  inputHash       String      @map("input_hash")
+  inputSnapshot   Json        @map("input_snapshot") @db.JsonB
+  reviewPriority  String      @map("review_priority")
+  assessment      Json        @db.JsonB
+  evidence        Json        @db.JsonB
+  inputTokens     Int?        @map("input_tokens")
+  outputTokens    Int?        @map("output_tokens")
+  createdAt       DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+  document        IpoDocument @relation(fields: [documentId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "ipo_analyses_document_fk")
+
+  @@unique([documentId, documentVersion, provider, model, promptVersion, inputHash], map: "ipo_analyses_input_unique")
+  @@index([documentId, documentVersion, createdAt], map: "ipo_analyses_doc_version_idx")
+  @@map("ipo_analyses")
+}

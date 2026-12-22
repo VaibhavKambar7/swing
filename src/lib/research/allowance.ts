@@ -43,11 +43,15 @@ export async function reserveAiRequest(db: PrismaClient, provider: string, model
   });
 }
 export function withDailyAllowance(db: PrismaClient, provider: ResearchProvider, limits?: AllowanceLimits): ResearchProvider {
-  return { ...provider, async analyze(input, signal) {
+  const budgeted = async <Input, Output>(
+    input: Input,
+    signal: AbortSignal | undefined,
+    call: (input: Input, signal?: AbortSignal) => Promise<Output>,
+  ): Promise<Output> => {
     signal?.throwIfAborted();
     const reservation = await reserveAiRequest(db, provider.name, provider.model, limits);
     let result;
-    try { result = await provider.analyze(input, signal); }
+    try { result = await call(input, signal); }
     catch (error) {
       const errorCode = signal?.aborted ? "request_cancelled" : error instanceof ResearchError ? error.code : "provider_request_failed";
       await db.researchAllowanceUse.update({ where: { id: reservation.id }, data: { status: "failed", completedAt: new Date(), errorCode } });
@@ -57,5 +61,14 @@ export function withDailyAllowance(db: PrismaClient, provider: ResearchProvider,
     // changes, cancellation or a storage error prevent creating an assessment.
     await db.researchAllowanceUse.update({ where: { id: reservation.id }, data: { status: "success", completedAt: new Date() } });
     return result;
-  } };
+  };
+  const wrapped: ResearchProvider = {
+    ...provider,
+    analyze: (input, signal) => budgeted(input, signal, provider.analyze.bind(provider)),
+  };
+  if (provider.analyzeIpo) {
+    const analyzeIpo = provider.analyzeIpo.bind(provider);
+    wrapped.analyzeIpo = (input, signal) => budgeted(input, signal, analyzeIpo);
+  }
+  return wrapped;
 }
