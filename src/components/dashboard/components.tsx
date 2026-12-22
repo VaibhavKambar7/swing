@@ -2,6 +2,8 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import type { InboxItem, InboxFilters } from "../../lib/dashboard/queries";
 import { RefreshButton } from "./navigation";
+import { ActivityMonitor } from "./activity-monitor";
+import { ThemeToggle } from "./theme-toggle";
 import { ClickableRow } from "./clickable-row";
 export function time(value: Date | string | null | undefined) {
   if (!value) return "Not recorded";
@@ -13,9 +15,11 @@ export function Badge({ value, label }: { value: string; label?: string }) {
   const tone = ({ INVESTIGATE: "green", WATCH: "amber", IGNORE: "muted", PENDING: "muted", recent: "green", stale: "amber", unknown: "muted", up: "green", down: "red", degraded: "amber", unavailable: "red", disabled: "muted", failed: "red", routine: "muted", matched: "green", keep: "green", review: "amber", CAUTION: "amber", PENDING_DATA: "amber" } as Record<string, string>)[value] ?? "muted";
   return <span className={`badge ${tone}`}><span className="badge-dot" />{label ?? (value === "PENDING" ? "Unassessed" : value.replaceAll("_", " "))}</span>;
 }
-export function Header({ title, description, eyebrow }: { title: string; description?: string; eyebrow?: string }) {
-  const eyebrowText = eyebrow === undefined ? "YOUR WORKSPACE" : eyebrow;
-  return <header className="page-header"><div>{eyebrowText && <div className="eyebrow">{eyebrowText}</div>}<h1>{title}</h1>{description && <p>{description}</p>}</div><RefreshButton /></header>;
+export function HeaderControls() {
+  return <div className="page-header-controls"><ThemeToggle /><ActivityMonitor /><RefreshButton /></div>;
+}
+export function Header({ title, description }: { title: string; description?: string; eyebrow?: string }) {
+  return <header className="page-header"><div className="page-header-main"><h1>{title}</h1>{description && <p>{description}</p>}</div><HeaderControls /></header>;
 }
 export function Panel({ title, subtitle, children, action, className = "" }: { title: string; subtitle?: string; children: ReactNode; action?: ReactNode; className?: string }) {
   return <section className={`panel ${className}`}><div className="panel-head"><div><h2>{title}</h2>{subtitle && <p>{subtitle}</p>}</div>{action}</div>{children}</section>;

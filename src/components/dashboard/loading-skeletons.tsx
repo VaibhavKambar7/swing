@@ -1,25 +1,28 @@
+import { HeaderControls } from "./components";
 import styles from "./loading-skeletons.module.css";
 
 const rows = [0, 1, 2, 3, 4, 5];
 const cards = [0, 1, 2, 3];
 
 function Block({ className = "" }: { className?: string }) {
-  return <span className={`${styles.block} ${styles.shimmer} ${className}`.trim()} />;
+  return <span aria-hidden="true" className={`${styles.block} ${styles.shimmer} ${className}`.trim()} />;
 }
 
 function LoadingStatus() {
-  return <div className={styles.status}>
+  return <div className={styles.status} role="status" aria-live="polite">
     <span className={styles.spinner} aria-hidden="true" />
     <span className="sr-only">Loading</span>
     <span aria-hidden="true">Loading</span>
   </div>;
 }
 
-function PageHeaderSkeleton() {
-  return <div className={styles.header} aria-hidden="true">
-    <Block className={styles.eyebrow} />
-    <Block className={styles.title} />
-    <Block className={styles.description} />
+function LoadingHeader() {
+  return <div className={`page-header ${styles.headerRow}`}>
+    <div className={`page-header-main ${styles.headerLeft}`}>
+      <LoadingStatus />
+      <Block className={styles.headerTitle} />
+    </div>
+    <HeaderControls />
   </div>;
 }
 
@@ -40,10 +43,9 @@ function PanelSkeleton({ count = 6, head = true }: { count?: number; head?: bool
 }
 
 export function WorkspaceLoading() {
-  return <div className={styles.page} role="status" aria-live="polite" aria-busy="true">
-    <LoadingStatus />
+  return <div className={styles.page} aria-busy="true">
+    <LoadingHeader />
     <div className={styles.shell} aria-hidden="true">
-      <PageHeaderSkeleton />
       <div className={styles.cards}>
         {cards.map((index) => <div className={styles.card} key={index}>
           <Block className={styles.cardLabel} />
@@ -57,10 +59,9 @@ export function WorkspaceLoading() {
 }
 
 export function ListLoading({ variant }: { variant: "alerts" | "inbox" | "briefings" | "generic" }) {
-  return <div className={styles.page} role="status" aria-live="polite" aria-busy="true">
-    <LoadingStatus />
+  return <div className={styles.page} aria-busy="true">
+    <LoadingHeader />
     <div className={styles.shell} aria-hidden="true">
-      <PageHeaderSkeleton />
       {variant === "inbox" && <div className={styles.filters}>
         <Block className={`${styles.pill} ${styles.pillWide}`} />
         <Block className={styles.pill} />
@@ -86,10 +87,9 @@ export function ListLoading({ variant }: { variant: "alerts" | "inbox" | "briefi
 }
 
 export function DetailLoading() {
-  return <div className={styles.page} role="status" aria-live="polite" aria-busy="true">
-    <LoadingStatus />
+  return <div className={styles.page} aria-busy="true">
+    <LoadingHeader />
     <div className={styles.shell} aria-hidden="true">
-      <PageHeaderSkeleton />
       <div className={styles.detailGrid}>
         <div className={styles.detailColumn}>
           <div className={styles.panel}>

@@ -4,11 +4,28 @@
   gap: 14px;
 }
 
+.headerRow {
+  margin-bottom: 2px;
+}
+
+.headerLeft {
+  align-items: center;
+  display: flex;
+  gap: 10px;
+  min-width: 0;
+}
+
+.headerTitle {
+  height: 22px;
+  max-width: 220px;
+  width: min(220px, 45%);
+}
+
 .status {
   align-items: center;
-  align-self: flex-start;
   color: var(--muted);
   display: inline-flex;
+  flex-shrink: 0;
   font-size: 11px;
   font-weight: 550;
   gap: 8px;
@@ -32,11 +49,6 @@
   gap: 14px;
 }
 
-.header {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
 
 .block {
   background: var(--muted-bg);
@@ -58,20 +70,8 @@
   transform: translateX(-100%);
 }
 
-.eyebrow {
-  height: 9px;
-  width: 94px;
-}
 
-.title {
-  height: 26px;
-  width: min(310px, 58%);
-}
 
-.description {
-  height: 11px;
-  width: min(470px, 82%);
-}
 
 .filters {
   display: flex;
