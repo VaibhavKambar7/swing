@@ -7,6 +7,8 @@ import {
   ipoFiltersSchema,
   type IpoIssueView,
 } from "@/lib/ipo/queries";
+import { getIpoGmpDailySummary, getIpoGmpOverview, type IpoGmpSnapshotView } from "@/lib/ipo/gmp-queries";
+import { getIpoGmpCommentary } from "@/lib/ipo/gmp-commentary";
 import {
   formatIsoDate,
   formatMinimumInvestment,
@@ -14,14 +16,17 @@ import {
   oneSentence,
   priorityClass,
 } from "./ipo-shared";
+import { IpoGmpAiNote, IpoGmpCompact, IpoGmpStrip } from "./ipo-gmp";
 import styles from "./ipos.module.css";
 
-function IssueCard({ issue, scope }: { issue: IpoIssueView; scope: "open" | "upcoming" }) {
+function IssueCard({ issue, scope, board, gmp }: { issue: IpoIssueView; scope: "open" | "upcoming"; board: "mainboard" | "sme"; gmp: IpoGmpSnapshotView | null }) {
   const analysis = issue.analysis;
-  const href = `/ipos/${issue.id}?scope=${scope}`;
-  const summary = analysis
-    ? oneSentence(analysis.summary.text) || issue.pendingReason || "Background review is pending."
-    : issue.pendingReason ?? "Background review is pending.";
+  const href = `/ipos/${issue.id}?board=${board}&scope=${scope}`;
+  const summary = issue.researchDisabled
+    ? "SME issue shown for information only. AI research, investment priority and GMP are disabled for SME IPOs."
+    : analysis
+      ? oneSentence(analysis.summary.text) || issue.pendingReason || "Background review is pending."
+      : issue.pendingReason ?? "Background review is pending.";
 
   return (
     <article className={styles.scanCard}>
@@ -35,9 +40,15 @@ function IssueCard({ issue, scope }: { issue: IpoIssueView; scope: "open" | "upc
             <Link href={href}>{issue.name}</Link>
           </h2>
         </div>
-        <span className={`${styles.priority} ${priorityClass(analysis?.reviewPriority)}`} aria-label="Review priority">
-          {analysis ? analysis.priorityLabel : "Pending"}
-        </span>
+        {issue.researchDisabled ? (
+          <span className={`${styles.priority} ${styles.priorityPending}`} aria-label="Research status">
+            SME · Info only
+          </span>
+        ) : (
+          <span className={`${styles.priority} ${priorityClass(analysis?.reviewPriority)}`} aria-label="Review priority">
+            {analysis ? analysis.priorityLabel : "Pending"}
+          </span>
+        )}
       </div>
 
       <dl className={styles.scanFacts}>
@@ -57,8 +68,15 @@ function IssueCard({ issue, scope }: { issue: IpoIssueView; scope: "open" | "upc
 
       <p className={styles.scanSummary}>{summary}</p>
 
+      {issue.board === "Mainboard" && <IpoGmpCompact gmp={gmp} />}
+
       <div className={styles.scanFooter}>
-        <Link className={styles.viewResearch} href={href}>View research →</Link>
+        {!issue.researchDisabled && analysis && (
+          <span className={styles.docMeta}>
+            {analysis.fullDocument ? "Full PDF review" : "Legacy excerpt-only review"}
+          </span>
+        )}
+        <Link className={styles.viewResearch} href={href}>{issue.researchDisabled ? "View offer facts →" : "View research →"}</Link>
       </div>
     </article>
   );
@@ -76,7 +94,7 @@ export default async function Ipos({ searchParams }: { searchParams: Promise<Rec
         <div className={styles.page}>
           <div className={styles.emptyState}>
             <h2 className={styles.emptyTitle}>These filters are not valid</h2>
-            <p className={styles.emptyText}>Use Open or Upcoming. <Link href="/ipos">Reset filters</Link></p>
+            <p className={styles.emptyText}>Use Mainboard or SME with Open or Upcoming. <Link href="/ipos">Reset filters</Link></p>
           </div>
         </div>
       </>
@@ -86,15 +104,31 @@ export default async function Ipos({ searchParams }: { searchParams: Promise<Rec
   if (!loaded.ok) {
     return (
       <>
-        <Header title="IPOs" />
+        <Header title={parsed.data.board === "sme" ? "SME IPOs" : "IPOs"} />
         <Unavailable />
       </>
     );
   }
   const data = loaded.data;
+  const isSme = data.filters.board === "sme";
+  const gmpLoaded = isSme
+    ? null
+    : await loadRead(() => getIpoGmpOverview(getDatabase(), data.items.map((issue) => issue.id)));
+  const gmpSummaryLoaded = isSme
+    ? null
+    : await loadRead(() => getIpoGmpDailySummary(getDatabase()));
+  const gmpCommentaryLoaded = isSme
+    ? null
+    : await loadRead(() => getIpoGmpCommentary(getDatabase()));
+  const gmp = gmpLoaded?.ok ? gmpLoaded.data : null;
+  const gmpSummary = gmpSummaryLoaded?.ok ? gmpSummaryLoaded.data : null;
+  const gmpCommentary = gmpCommentaryLoaded?.ok ? gmpCommentaryLoaded.data : null;
   const otherScope = data.filters.scope === "open" ? "upcoming" : "open";
   const otherLabel = otherScope === "open" ? "Open" : "Upcoming";
   const otherCount = data.counts[otherScope];
+  const boardLabel = isSme ? "SME" : "Mainboard";
+  const boardHref = (board: "mainboard" | "sme") => `/ipos?board=${board}&scope=${data.filters.scope}`;
+  const scopeHref = (scope: "open" | "upcoming") => `/ipos?board=${data.filters.board}&scope=${scope}`;
 
   return (
     <>
@@ -105,7 +139,7 @@ export default async function Ipos({ searchParams }: { searchParams: Promise<Rec
         description="Open and confirmed upcoming Mainboard and SME IPOs on NSE and BSE. Each issue keeps its official offer-document evidence and review priority."
       />
       */}
-      <Header title="IPOs" />
+      <Header title={isSme ? "SME IPOs" : "IPOs"} />
       <div className={styles.page}>
         {/* Legacy source metadata panel retained reversibly:
         <div className={styles.sourceBar}>
@@ -123,19 +157,33 @@ export default async function Ipos({ searchParams }: { searchParams: Promise<Rec
           </dl>
         </div>
         */}
-        <IpoSourceStrip source={data.source} />
-
         <div className={styles.filterRow}>
+          <nav className={styles.tabs} aria-label="IPO board filter">
+            <Link
+              href={boardHref("mainboard")}
+              className={`${styles.tab} ${!isSme ? styles.tabActive : ""}`}
+              aria-current={!isSme ? "page" : undefined}
+            >
+              Mainboard
+            </Link>
+            <Link
+              href={boardHref("sme")}
+              className={`${styles.tab} ${isSme ? styles.tabActive : ""}`}
+              aria-current={isSme ? "page" : undefined}
+            >
+              SME
+            </Link>
+          </nav>
           <nav className={styles.tabs} aria-label="IPO status filter">
             <Link
-              href="/ipos?scope=open"
+              href={scopeHref("open")}
               className={`${styles.tab} ${data.filters.scope === "open" ? styles.tabActive : ""}`}
               aria-current={data.filters.scope === "open" ? "page" : undefined}
             >
               Open <span className={styles.tabCount}>{data.counts.open}</span>
             </Link>
             <Link
-              href="/ipos?scope=upcoming"
+              href={scopeHref("upcoming")}
               className={`${styles.tab} ${data.filters.scope === "upcoming" ? styles.tabActive : ""}`}
               aria-current={data.filters.scope === "upcoming" ? "page" : undefined}
             >
@@ -147,24 +195,29 @@ export default async function Ipos({ searchParams }: { searchParams: Promise<Rec
 
         {data.items.length ? (
           <div className={styles.scanList}>
-            {data.items.map((issue) => <IssueCard key={issue.id} issue={issue} scope={data.filters.scope} />)}
+            {data.items.map((issue) => <IssueCard key={issue.id} issue={issue} scope={data.filters.scope} board={data.filters.board} gmp={gmp?.byIssue.get(issue.id) ?? null} />)}
           </div>
         ) : (
           <div className={styles.emptyState}>
             <h2 className={styles.emptyTitle}>
               {data.source.state === "unavailable"
                 ? "No cached IPO source yet"
-                : `No ${data.filters.scope} IPOs in the cached source`}
+                : `No ${data.filters.scope} ${boardLabel} IPOs in the cached source`}
             </h2>
             <p className={styles.emptyText}>
               {data.source.state === "unavailable"
                 ? "Enable the worker IPO job and refresh later. This page reads only the stored cache and never calls the source or AI."
                 : otherCount > 0
-                  ? <Link href={`/ipos?scope=${otherScope}`}>View {otherCount} {otherLabel.toLowerCase()} IPOs →</Link>
+                  ? <Link href={scopeHref(otherScope)}>View {otherCount} {otherLabel.toLowerCase()} IPOs →</Link>
                   : "The cached source currently has no open or confirmed upcoming issues. Check the original source before concluding that no issue exists."}
             </p>
           </div>
         )}
+
+        {!isSme && gmpSummary && <IpoGmpStrip status={gmpSummary.status} summary={gmpSummary.summary} />}
+        {!isSme && gmpCommentary && <IpoGmpAiNote commentary={gmpCommentary} />}
+
+        <IpoSourceStrip source={data.source} />
 
         {/* Legacy explanatory copy retained reversibly:
         <p className={styles.pageNote}>

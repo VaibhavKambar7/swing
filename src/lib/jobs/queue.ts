@@ -4,7 +4,12 @@ import type { Prisma, PrismaClient } from "../../generated/prisma/client";
 export type ClaimedJob = { id: string; kind: string; payload: Prisma.JsonValue; attempts: number; maxAttempts: number; lockedBy: string };
 export const JOB_LEASE_MS = 120000;
 export class JobError extends Error {
-  constructor(public readonly code: string, public readonly permanent = false) {
+  constructor(
+    public readonly code: string,
+    public readonly permanent = false,
+    public readonly retryAfterMs?: number,
+    public readonly deferred = false,
+  ) {
     super(`Job failed: ${code}`);
   }
 }
@@ -73,13 +78,26 @@ export async function renewJobLease(db: PrismaClient, job: ClaimedJob) {
 }
 
 export async function finishJob(db: PrismaClient, job: ClaimedJob, error?: JobError) {
-  const failed = !!error && (error.permanent || job.attempts >= job.maxAttempts);
-  const status = error ? (failed ? "failed" : "retry") : "succeeded";
+  const deferred = !!error && !error.permanent && error.deferred;
+  const failed = !!error && !deferred && (error.permanent || job.attempts >= job.maxAttempts);
+  const status = error ? (deferred ? "pending" : failed ? "failed" : "retry") : "succeeded";
+  const configuredRetry = error?.retryAfterMs !== undefined
+    ? Math.max(0, Math.round(error.retryAfterMs))
+    : undefined;
+  const retryAfterMs = deferred && configuredRetry !== undefined
+    ? Math.max(retryDelayMs(job.attempts), configuredRetry)
+    : configuredRetry !== undefined
+      ? Math.max(retryDelayMs(job.attempts), Math.min(300000, configuredRetry))
+      : retryDelayMs(job.attempts);
   const rows = await db.$queryRaw<{ status: string }[]>`
-    UPDATE jobs SET status = CASE WHEN cancel_requested_at IS NOT NULL THEN 'failed'::job_status ELSE ${status}::job_status END,
+    UPDATE jobs SET
+      status = CASE WHEN cancel_requested_at IS NOT NULL THEN 'failed'::job_status ELSE ${status}::job_status END,
+      attempts = CASE WHEN ${deferred} THEN GREATEST(attempts - 1, 0) ELSE attempts END,
       completed_at = CASE WHEN cancel_requested_at IS NOT NULL OR ${status} IN ('succeeded', 'failed') THEN clock_timestamp() ELSE NULL END,
-      run_after = CASE WHEN ${status} = 'retry' THEN clock_timestamp() + ${retryDelayMs(job.attempts)} * interval '1 millisecond' ELSE run_after END,
-      locked_by = NULL, locked_until = NULL, last_error_code = CASE WHEN cancel_requested_at IS NOT NULL THEN 'JOB_CANCELLED' ELSE ${error?.code ?? null} END, updated_at = clock_timestamp()
+      run_after = CASE WHEN ${status} IN ('pending', 'retry') THEN clock_timestamp() + ${retryAfterMs} * interval '1 millisecond' ELSE run_after END,
+      locked_by = NULL, locked_until = NULL,
+      last_error_code = CASE WHEN cancel_requested_at IS NOT NULL THEN 'JOB_CANCELLED' ELSE ${error?.code ?? null} END,
+      updated_at = clock_timestamp()
     WHERE id = ${job.id}::uuid AND status = 'running' AND locked_by = ${job.lockedBy} AND locked_until > clock_timestamp()
     RETURNING status::text
   `;

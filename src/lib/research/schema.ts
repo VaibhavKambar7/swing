@@ -1,7 +1,10 @@
 import { z } from "zod";
-import type { IpoResearchAssessment, IpoResearchInput } from "../ipo/schema";
+import type { IpoPdfInput, IpoResearchAssessment, IpoResearchInput } from "../ipo/schema";
 
 export const RESEARCH_PROMPT_VERSION = "announcement-research-v2";
+export const IPO_GMP_COMMENTARY_PROMPT_VERSION = "ipo-gmp-daily-v2";
+export const IPO_GMP_COMMENTARY_SYSTEM_INSTRUCTION = `You write a short daily commentary for Swing's Mainboard IPO GMP monitor.
+Use only the supplied verified snapshot JSON. GMP is unofficial, unverified and unregulated; it is not an exchange price, a listing forecast or investment advice. Never recommend buy, sell, apply or avoid. Do not predict listing gains or returns. Do not invent values, causes, news, missing readings or facts. Numeric changes are already calculated; do not recalculate or alter them. Explicitly distinguish zero, negative, missing, stale, quoteDateMismatch, quoteAgeMinutes, unmatched, partial and unavailable data. If a reading is missing, stale or its quote date does not match the session day, say so rather than filling it. Use the supplied runStatus and run timestamps; do not imply the run is fresh when it is stale or partial. Keep commentary to 2-4 sentences (maximum 1200 characters) and list 1-4 concise uncertainties. Return only JSON with exactly commentary and uncertainties.`;
 const sentence = z.string().trim().min(1).max(2000);
 export function researchSchemaFor(ids: string[], requiredId?: string) {
   return z.object({
@@ -44,12 +47,61 @@ export type MovementResearchInput = {
   researchedAt: string;
   contentTruncated: boolean;
 };
+export const ipoGmpCommentarySchema = z.object({
+  commentary: z.string().trim().min(1).max(1200),
+  uncertainties: z.array(z.string().trim().min(1).max(300)).min(1).max(4),
+}).strict();
+
+export type IpoGmpCommentaryAssessment = z.infer<typeof ipoGmpCommentarySchema>;
+
+export type IpoGmpCommentaryInput = {
+  source: string;
+  day: string;
+  snapshotHash: string;
+  counts: {
+    mainboardInSource: number;
+    available: number;
+    missing: number;
+    unmatched: number;
+  };
+  deterministicSummary: string;
+  runStatus: string;
+  runObservedAt: string;
+  runLastSuccessAt: string | null;
+  issues: {
+    name: string;
+    sourceSlug: string | null;
+    day: string;
+    status: "available" | "missing";
+    signedGmp: string | null;
+    change: string | null;
+    changePercent: number | null;
+    quoteAt: string | null;
+    quoteDateIST: string | null;
+    quoteAgeMinutes: number | null;
+    quoteDateMismatch: boolean;
+    stale: boolean;
+    errorCode: string | null;
+  }[];
+  contentTruncated: boolean;
+};
+
+export type IpoGmpCommentaryResult = {
+  provider?: string;
+  model?: string;
+  assessment: IpoGmpCommentaryAssessment;
+  inputTokens: number | null;
+  outputTokens: number | null;
+};
+
 export type ResearchProvider = {
   identities?: { name: string; model: string }[];
   name: string;
   model: string;
+  ipoBudgeted?: boolean;
   analyze(input: ResearchInput | MovementResearchInput, signal?: AbortSignal): Promise<ResearchResult>;
-  analyzeIpo?(input: IpoResearchInput, signal?: AbortSignal): Promise<IpoResearchResult>;
+  analyzeIpo?(input: IpoResearchInput, pdf: IpoPdfInput, signal?: AbortSignal): Promise<IpoResearchResult>;
+  analyzeGmp?(input: IpoGmpCommentaryInput, signal?: AbortSignal): Promise<IpoGmpCommentaryResult>;
 };
 
 export class ResearchError extends Error {

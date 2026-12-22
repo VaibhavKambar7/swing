@@ -27,7 +27,7 @@ CMD ["node", "server.js"]
 
 FROM dependencies AS worker
 WORKDIR /app
-# PDF text extraction is needed only in the worker; web never reads documents.
+# Poppler pdfinfo is needed for IPO page counts only in the worker; web never reads documents.
 RUN apt-get update && apt-get install -y --no-install-recommends poppler-utils && rm -rf /var/lib/apt/lists/*
 COPY --from=dependencies --chown=node:node /app/package.json ./package.json
 ENV NODE_ENV=production

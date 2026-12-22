@@ -24,6 +24,13 @@ export function formatMinimumInvestment(value: number | null): string {
   return value === null ? "Not stated" : `₹${value.toLocaleString("en-IN")}`;
 }
 
+export function formatBytes(value: number | null): string {
+  if (value === null) return "Not stated";
+  if (value >= 1024 * 1024) return `${(value / (1024 * 1024)).toFixed(1)} MB`;
+  if (value >= 1024) return `${Math.round(value / 1024)} KB`;
+  return `${value} bytes`;
+}
+
 export function oneSentence(text: string): string {
   const normalized = text.replace(/\s+/g, " ").trim();
   if (!normalized) return "";
@@ -98,11 +105,18 @@ export function officialLinks(issue: { rhpUrl: string | null; drhpUrl: string | 
 
 export function extractionCoverageLabel(document: IpoDocumentView): string {
   if (document.status === "extracted") {
-    const pages = document.pageCount ? ` from ${document.pageCount} pages` : "";
-    return `${document.excerptCount} page excerpts${pages} (${document.excerptChars.toLocaleString("en-IN")} chars)`;
+    if (document.fullPdfStored) {
+      const pages = document.pageCount ? `${document.pageCount} pages` : "page count not stated";
+      return `Full official PDF stored (${pages}, ${formatBytes(document.pdfByteSize)})`;
+    }
+    if (document.excerptCount > 0) {
+      const pages = document.pageCount ? ` from ${document.pageCount} pages` : "";
+      return `Legacy excerpt extraction: ${document.excerptCount} page excerpts${pages} (${document.excerptChars.toLocaleString("en-IN")} chars; not full PDF)`;
+    }
+    return document.pageCount ? `PDF extracted (${document.pageCount} pages); full PDF bytes not stored yet` : "PDF extracted";
   }
   if (document.status === "pending") return "Fetch/extraction pending";
-  if (document.status === "insufficient") return "Insufficient financial text";
+  if (document.status === "insufficient") return "Legacy excerpt extraction was insufficient";
   return "Fetch/extraction failed";
 }
 

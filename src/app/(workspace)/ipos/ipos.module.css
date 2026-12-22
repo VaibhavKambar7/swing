@@ -1002,3 +1002,199 @@ html[data-theme="dark"] .page {
     text-align: left;
   }
 }
+
+/* Mainboard GMP: compact, separate from financial review. */
+.gmpStrip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  padding: 8px 12px;
+  margin-bottom: 12px;
+  border: 1px dashed var(--ipo-line-strong);
+  border-radius: 10px;
+  background: var(--ipo-card-soft);
+}
+
+.gmpBadge {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  padding: 3px 8px;
+  border: 1px solid transparent;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.gmpFresh {
+  color: var(--ipo-green);
+  background: var(--ipo-green-soft);
+  border-color: var(--ipo-green-line);
+}
+
+.gmpStale {
+  color: var(--ipo-amber);
+  background: var(--ipo-amber-soft);
+  border-color: var(--ipo-amber-line);
+}
+
+.gmpFailed {
+  color: var(--ipo-red);
+  background: var(--ipo-red-soft);
+  border-color: var(--ipo-red-line);
+}
+
+.gmpMuted {
+  color: var(--ipo-muted);
+  background: var(--ipo-muted-soft);
+  border-color: var(--ipo-line);
+}
+
+.gmpStripText {
+  flex: 1 1 260px;
+  min-width: 0;
+  font-size: 11px;
+  line-height: 1.6;
+  color: var(--ipo-muted);
+}
+
+.gmpAttribution {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ipo-muted);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  white-space: nowrap;
+}
+
+.gmpAttribution:hover {
+  color: var(--ipo-green);
+}
+
+.gmpCompact {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 3px 10px;
+  padding: 9px 0;
+  border-top: 1px dashed var(--ipo-line);
+  border-bottom: 1px dashed var(--ipo-line);
+}
+
+.gmpLabel {
+  grid-column: 1 / -1;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ipo-muted);
+}
+
+.gmpValue,
+.gmpValueMuted {
+  font-size: 13px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--ipo-ink);
+}
+
+.gmpValueMuted {
+  color: var(--ipo-muted);
+}
+
+.gmpMeta {
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--ipo-muted);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.gmpDetailHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
+.gmpNotice {
+  margin: 0 0 10px;
+  font-size: 11px;
+  line-height: 1.65;
+  color: var(--ipo-muted);
+}
+
+.gmpTableWrap {
+  overflow-x: auto;
+  border: 1px solid var(--ipo-line);
+  border-radius: 9px;
+}
+
+.gmpTable {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.gmpTable th,
+.gmpTable td {
+  padding: 8px 10px;
+  text-align: left;
+  border-bottom: 1px solid var(--ipo-line);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.gmpTable th {
+  font-size: 9px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--ipo-muted);
+  background: var(--ipo-card-soft);
+}
+
+.gmpTable tr:last-child td {
+  border-bottom: 0;
+}
+
+.gmpTable td:first-child {
+  color: var(--ipo-ink);
+  font-weight: 600;
+}
+
+.gmpAiNote {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--ipo-line);
+  border-radius: 10px;
+  background: var(--ipo-card-soft);
+}
+
+.gmpAiText {
+  margin: 0 0 8px;
+  font-size: 12px;
+  line-height: 1.75;
+  color: var(--ipo-ink);
+  overflow-wrap: anywhere;
+}
+
+.gmpAiList {
+  margin: 0 0 8px;
+  padding-left: 18px;
+  font-size: 11px;
+  line-height: 1.6;
+  color: var(--ipo-muted);
+}
+
+.gmpAiMeta {
+  margin: 0;
+  padding-top: 8px;
+  border-top: 1px dashed var(--ipo-line);
+  font-size: 10px;
+  line-height: 1.65;
+  color: var(--ipo-muted);
+}

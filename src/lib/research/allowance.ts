@@ -81,11 +81,16 @@ export function withDailyAllowance(db: PrismaClient, provider: ResearchProvider,
   };
   const wrapped: ResearchProvider = {
     ...provider,
+    ipoBudgeted: Boolean(provider.analyzeIpo),
     analyze: (input, signal) => budgeted(input, signal, provider.analyze.bind(provider)),
   };
   if (provider.analyzeIpo) {
     const analyzeIpo = provider.analyzeIpo.bind(provider);
-    wrapped.analyzeIpo = (input, signal) => budgeted(input, signal, analyzeIpo);
+    wrapped.analyzeIpo = (input, pdf, signal) => budgeted(input, signal, (item, abort) => analyzeIpo(item, pdf, abort));
+  }
+  if (provider.analyzeGmp) {
+    const analyzeGmp = provider.analyzeGmp.bind(provider);
+    wrapped.analyzeGmp = (input, signal) => budgeted(input, signal, (item, abort) => analyzeGmp(item, abort));
   }
   return wrapped;
 }

@@ -19,6 +19,7 @@ import { schedulePriceCollection } from "../lib/market-data/scheduler";
 
 import { scheduleResearchFollowUps } from "../lib/research/followups";
 import { scheduleIpoRefresh } from "../lib/ipo/source";
+import { scheduleIpoGmpRefresh } from "../lib/ipo/gmp";
 
 const env = getEnv();
 const startedAt = new Date().toISOString();
@@ -54,6 +55,8 @@ function runtimeStatus() {
     followUpsEnabled: env.WORKER_SCHEDULER_ENABLED && env.WORKER_FOLLOWUPS_ENABLED,
     ipoMonitoringEnabled: env.WORKER_SCHEDULER_ENABLED && env.WORKER_IPO_ENABLED,
     ipoAiEnabled: env.WORKER_SCHEDULER_ENABLED && env.WORKER_IPO_ENABLED && env.WORKER_IPO_AI_ENABLED,
+    ipoGmpEnabled: env.WORKER_SCHEDULER_ENABLED && env.WORKER_IPO_GMP_ENABLED,
+    ipoGmpAiEnabled: env.WORKER_SCHEDULER_ENABLED && env.WORKER_IPO_GMP_ENABLED && env.WORKER_IPO_GMP_AI_ENABLED,
     lastDatabaseCheckAt: lastCheckedAt ? new Date(lastCheckedAt).toISOString() : null,
     lastJobPollAt: lastJobPollAt ? new Date(lastJobPollAt).toISOString() : null,
     lastSchedulerTickAt: lastSchedulerTickAt ? new Date(lastSchedulerTickAt).toISOString() : null,
@@ -74,12 +77,15 @@ function scheduleTick() {
       env.WORKER_POSTOPEN_ENABLED ? schedulePostOpen(getDatabase(), calendar, now) : Promise.resolve({ status: "disabled" as const }),
       env.WORKER_NEWS_ENABLED ? scheduleNewsRun(getDatabase(), calendar, { analyze: env.WORKER_SCHEDULER_AI_ENABLED, analysisLimit: env.WORKER_SCHEDULER_AI_LIMIT }, now) : Promise.resolve({ status: "disabled" as const }),
       env.WORKER_IPO_ENABLED ? scheduleIpoRefresh(getDatabase(), now, { analyze: env.WORKER_IPO_AI_ENABLED }) : Promise.resolve({ status: "disabled" as const }),
+      env.WORKER_IPO_GMP_ENABLED ? scheduleIpoGmpRefresh(getDatabase(), now, { configured: Boolean(env.IPO_GURU_API_KEY) }) : Promise.resolve({ status: "disabled" as const }),
     ]);
-  }).then(([result, briefing, closing, followUps, prices, postOpen, news, ipo]) => {
+  }).then(([result, briefing, closing, followUps, prices, postOpen, news, ipo, ipoGmp]) => {
     schedulerUp = true;
     lastSchedulerTickAt = Date.now(); schedulerErrorCode = null;
     if (news.status === "enqueued") log("news_pipeline_scheduled", news);
     if (ipo.status === "enqueued") log("ipo_refresh_scheduled", ipo);
+    if (ipoGmp.status === "enqueued") log("ipo_gmp_refresh_scheduled", ipoGmp);
+    else if (ipoGmp.status === "unconfigured") log("ipo_gmp_unconfigured", ipoGmp);
     if (result.status === "enqueued") log("pipeline_scheduled", result);
     if (briefing.status === "enqueued") log("morning_briefing_scheduled", briefing);
     if (closing.status === "enqueued") log("closing_briefing_scheduled", closing);

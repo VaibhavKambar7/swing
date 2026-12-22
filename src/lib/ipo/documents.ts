@@ -11,10 +11,44 @@ import {
   IPO_OFFICIAL_HOSTS,
   validateOfficialIpoUrl,
 } from "./network";
-import type { IpoDocumentCandidate } from "./schema";
+import {
+  IPO_FULL_PDF_INPUT_MODE,
+  IPO_FULL_PDF_MAX_BYTES,
+  isIpoResearchEnabled,
+  type IpoDocumentCandidate,
+} from "./schema";
 
-export const IPO_EXTRACT_VERSION = "ipo-pages-v1";
-export const IPO_DOCUMENT_MAX_BYTES = 25 * 1024 * 1024;
+export const IPO_EXTRACT_VERSION = "ipo-full-pdf-v2";
+
+export type IpoExtractionState = {
+  extractVersion?: string | null;
+  status: string;
+  contentVersion?: string | null;
+  contentHash?: string | null;
+  pageCount?: number | null;
+  byteSize?: number | null;
+};
+
+export function needsIpoDocumentReextract(document: IpoExtractionState): boolean {
+  if (document.extractVersion === IPO_EXTRACT_VERSION) return false;
+  if (document.status === "insufficient" || document.status === "failed") return true;
+  if (document.status === "extracted") {
+    return !document.contentVersion ||
+      !document.contentHash ||
+      document.pageCount === null ||
+      document.pageCount === undefined ||
+      document.pageCount < 1 ||
+      document.byteSize === null ||
+      document.byteSize === undefined ||
+      document.byteSize < 1;
+  }
+  return false;
+}
+
+export function ipoDocumentFetchDedupeKey(documentId: string, day: string): string {
+  return `ipo:document:fetch:${documentId}:${IPO_EXTRACT_VERSION}:${day}`;
+}
+export const IPO_DOCUMENT_MAX_BYTES = IPO_FULL_PDF_MAX_BYTES;
 export const IPO_HTML_MAX_BYTES = 2 * 1024 * 1024;
 export const IPO_TEXT_MAX_BYTES = 5 * 1024 * 1024;
 export const IPO_MAX_EXCERPTS = 16;
@@ -140,70 +174,137 @@ export function splitPdfPages(text: string): PageText[] {
   return rawPages.map((page, index) => ({ page: index + 1, text: normalizePageText(page) }));
 }
 
-function extractPdfText(bytes: Uint8Array, signal?: AbortSignal): Promise<string> {
-  return mkdtemp(join(tmpdir(), "swing-ipo-")).then((directory) => {
-    const inputPath = join(directory, "document.pdf");
-    return writeFile(inputPath, bytes, { mode: 0o600 })
-      .then(() => runPdftotext(inputPath, signal))
-      .finally(() => rm(directory, { recursive: true, force: true }).catch(() => undefined));
-  });
-}
-
-function runPdftotext(inputPath: string, signal?: AbortSignal): Promise<string> {
+function runPdfInfo(inputPath: string, signal?: AbortSignal): Promise<number> {
   return new Promise((resolve, reject) => {
     let settled = false;
-    const child = spawn("pdftotext", ["-layout", "-enc", "UTF-8", inputPath, "-"], {
+    const child = spawn("pdfinfo", [inputPath], {
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
     });
     const chunks: Buffer[] = [];
     let total = 0;
-
-    const finish = (error?: Error, value?: string) => {
+    const finish = (error?: Error, value?: number) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
       signal?.removeEventListener("abort", onAbort);
       if (error) reject(error);
-      else resolve(value ?? "");
+      else resolve(value ?? 0);
     };
     const kill = () => {
       try { child.kill("SIGKILL"); } catch { /* process already exited */ }
     };
     const timer = setTimeout(() => {
       kill();
-      finish(new IpoDocumentError("PDF_EXTRACTION_TIMEOUT", true));
+      finish(new IpoDocumentError("PDF_PAGE_COUNT_TIMEOUT", true));
     }, EXTRACTION_TIMEOUT_MS);
     const onAbort = () => {
       kill();
-      finish(signal?.reason instanceof Error ? signal.reason : new IpoDocumentError("PDF_EXTRACTION_CANCELLED", false));
+      finish(signal?.reason instanceof Error ? signal.reason : new IpoDocumentError("PDF_PAGE_COUNT_CANCELLED", false));
     };
     signal?.addEventListener("abort", onAbort, { once: true });
     if (signal?.aborted) {
       onAbort();
       return;
     }
-
     child.on("error", (error: NodeJS.ErrnoException) => {
-      finish(new IpoDocumentError(error.code === "ENOENT" ? "PDF_EXTRACTION_UNAVAILABLE" : "PDF_EXTRACTION_FAILED", false));
+      finish(new IpoDocumentError(error.code === "ENOENT" ? "PDF_PAGE_COUNT_UNAVAILABLE" : "PDF_PAGE_COUNT_FAILED", false));
     });
     child.stdout?.on("data", (chunk: Buffer) => {
       total += chunk.byteLength;
-      if (total > IPO_TEXT_MAX_BYTES) {
+      if (total > 64 * 1024) {
         kill();
-        finish(new IpoDocumentError("PDF_EXTRACTION_TOO_LARGE", false));
+        finish(new IpoDocumentError("PDF_PAGE_COUNT_TOO_LARGE", false));
         return;
       }
       chunks.push(chunk);
     });
-    // Drain stderr without retaining or exposing document text.
     child.stderr?.on("data", () => undefined);
     child.on("close", (code) => {
       if (settled) return;
-      if (code === 0) finish(undefined, Buffer.concat(chunks, total).toString("utf8"));
-      else finish(new IpoDocumentError("PDF_EXTRACTION_FAILED", false));
+      if (code !== 0) {
+        finish(new IpoDocumentError("PDF_PAGE_COUNT_UNAVAILABLE", false));
+        return;
+      }
+      const output = Buffer.concat(chunks, total).toString("utf8");
+      const match = /^\s*Pages:\s+(\d{1,6})\s*$/m.exec(output);
+      const pages = match ? Number(match[1]) : NaN;
+      if (!Number.isInteger(pages) || pages < 1) {
+        finish(new IpoDocumentError("PDF_PAGE_COUNT_UNAVAILABLE", false));
+        return;
+      }
+      finish(undefined, pages);
     });
   });
+}
+
+export function extractPdfPageCount(bytes: Uint8Array, signal?: AbortSignal): Promise<number> {
+  return mkdtemp(join(tmpdir(), "swing-ipo-")).then((directory) => {
+    const inputPath = join(directory, "document.pdf");
+    return writeFile(inputPath, bytes, { mode: 0o600 })
+      .then(() => runPdfInfo(inputPath, signal))
+      .finally(() => rm(directory, { recursive: true, force: true }).catch(() => undefined));
+  });
+}
+
+export async function loadVerifiedIpoPdf(
+  db: PrismaClient,
+  document: {
+    id: string;
+    url: string;
+    fileUrl: string | null;
+    contentHash: string | null;
+  },
+  options: { fetcher?: typeof fetch; signal?: AbortSignal; at?: Date } = {},
+): Promise<{ bytes: Uint8Array; sha256: string; byteSize: number; source: "stored" | "refetched" }> {
+  const expected = document.contentHash;
+  if (!expected || !/^[0-9a-f]{64}$/.test(expected)) throw new IpoDocumentError("PDF_HASH_UNAVAILABLE", false);
+  const stored = await db.ipoDocumentPdf.findUnique({ where: { documentId: document.id } });
+  if (stored) {
+    const bytes = new Uint8Array(stored.bytes);
+    const validSize = bytes.byteLength > 0 && bytes.byteLength <= IPO_DOCUMENT_MAX_BYTES;
+    const hash = validSize ? sha256Hex(bytes) : "";
+    const validPdf = validSize && Buffer.from(bytes.subarray(0, 1024)).toString("latin1").includes("%PDF-");
+    if (validPdf && stored.sha256 === expected && stored.byteSize === bytes.byteLength && hash === expected) {
+      return { bytes, sha256: hash, byteSize: bytes.byteLength, source: "stored" };
+    }
+  }
+
+  const original = validateOfficialIpoUrl(document.url);
+  if (!original) throw new IpoDocumentError("UNSAFE_DOCUMENT_URL", false);
+  const storedFileUrl = document.fileUrl ? validateOfficialIpoUrl(document.fileUrl) : null;
+  const pdfUrl = storedFileUrl?.href ?? await resolveOfficialPdfUrl(original.href, {
+    fetcher: options.fetcher,
+    signal: options.signal,
+  });
+
+  let bytes: Uint8Array;
+  try {
+    const pdf = await fetchBoundedIpoResource(pdfUrl, {
+      fetcher: options.fetcher,
+      signal: options.signal,
+      allowedHosts: IPO_OFFICIAL_HOSTS,
+      maxBytes: IPO_DOCUMENT_MAX_BYTES,
+      timeoutMs: FETCH_TIMEOUT_MS,
+      headers: { Accept: "application/pdf" },
+    });
+    bytes = pdf.bytes;
+  } catch (error) {
+    if (error instanceof IpoNetworkError) throw new IpoDocumentError(error.code, error.retryable);
+    throw error;
+  }
+  if (!Buffer.from(bytes.subarray(0, 1024)).toString("latin1").includes("%PDF-")) {
+    throw new IpoDocumentError("NOT_A_PDF", false);
+  }
+  const hash = sha256Hex(bytes);
+  if (hash !== expected) throw new IpoDocumentError("PDF_CONTENT_HASH_MISMATCH", false);
+  const at = options.at ?? new Date();
+  await db.ipoDocumentPdf.upsert({
+    where: { documentId: document.id },
+    create: { documentId: document.id, sha256: hash, byteSize: bytes.byteLength, bytes: Buffer.from(bytes), storedAt: at },
+    update: { sha256: hash, byteSize: bytes.byteLength, bytes: Buffer.from(bytes), storedAt: at },
+  });
+  return { bytes, sha256: hash, byteSize: bytes.byteLength, source: "refetched" };
 }
 
 const keywordGroups = [
@@ -383,11 +484,15 @@ export async function fetchAndExtractIssueDocument(
   const at = options.at ?? new Date();
   const document = await db.ipoDocument.findUnique({ where: { id: documentId }, include: { issue: true } });
   if (!document) throw new IpoDocumentError("DOCUMENT_NOT_FOUND", true);
+  if (!isIpoResearchEnabled(document.issue.board)) return { status: "skipped" };
   if (!document.isCurrent) return { status: "skipped" };
-  if (document.status === "extracted" && document.contentVersion) {
+  const needsReextract = needsIpoDocumentReextract(document);
+  if (document.status === "extracted" && document.contentVersion && !needsReextract) {
     return { status: "already_extracted", contentVersion: document.contentVersion };
   }
-  if (document.status === "insufficient" || document.status === "failed") return { status: "skipped" };
+  if ((document.status === "insufficient" || document.status === "failed") && !needsReextract) {
+    return { status: "skipped" };
+  }
 
   await db.ipoDocument.update({ where: { id: documentId }, data: { attempts: { increment: 1 }, updatedAt: at } });
 
@@ -417,61 +522,47 @@ export async function fetchAndExtractIssueDocument(
 
     const contentHash = sha256Hex(pdfBytes);
     const contentVersion = `${IPO_EXTRACT_VERSION}:${contentHash}`;
-    const text = await extractPdfText(pdfBytes, options.signal);
-    const pages = splitPdfPages(text);
-    const build = buildIpoExcerpts(pages);
+    const pageCount = await extractPdfPageCount(pdfBytes, options.signal);
     const extractionMeta = {
-      totalPages: build.totalPages,
-      textChars: build.totalChars,
-      relevantPages: build.relevantPages,
-      truncated: build.truncated,
-      extractor: "pdftotext-layout",
+      inputMode: IPO_FULL_PDF_INPUT_MODE,
+      fullPdf: true,
+      fullPdfStored: true,
+      pageCount,
+      pdfSha256: contentHash,
+      pdfByteSize: pdfBytes.byteLength,
+      extractor: "pdfinfo",
       extractVersion: IPO_EXTRACT_VERSION,
+      truncated: false,
     };
 
-    if (!build.sufficient) {
-      await db.ipoDocument.update({
+    await db.$transaction(async (tx) => {
+      await tx.ipoDocumentPdf.upsert({
+        where: { documentId },
+        create: { documentId, sha256: contentHash, byteSize: pdfBytes.byteLength, bytes: Buffer.from(pdfBytes), storedAt: at },
+        update: { sha256: contentHash, byteSize: pdfBytes.byteLength, bytes: Buffer.from(pdfBytes), storedAt: at },
+      });
+      await tx.ipoDocument.update({
         where: { id: documentId },
         data: {
-          status: "insufficient",
-          errorCode: "INSUFFICIENT_FINANCIAL_TEXT",
+          status: "extracted",
+          errorCode: null,
           fileUrl: pdfUrl,
           contentHash,
           contentVersion,
           extractVersion: IPO_EXTRACT_VERSION,
-          pageCount: build.totalPages,
-          excerptCount: build.excerpts.length,
-          excerptChars: build.excerptChars,
-          excerpts: build.excerpts,
+          pageCount,
+          excerptCount: 0,
+          excerptChars: 0,
+          excerpts: [],
           extractionMeta,
           byteSize: pdfBytes.byteLength,
           fetchedAt: at,
           extractedAt: at,
           updatedAt: at,
+          analysisErrorCode: null,
+          analysisErrorVersion: null,
         },
       });
-      return { status: "insufficient", contentVersion };
-    }
-
-    await db.ipoDocument.update({
-      where: { id: documentId },
-      data: {
-        status: "extracted",
-        errorCode: null,
-        fileUrl: pdfUrl,
-        contentHash,
-        contentVersion,
-        extractVersion: IPO_EXTRACT_VERSION,
-        pageCount: build.totalPages,
-        excerptCount: build.excerpts.length,
-        excerptChars: build.excerptChars,
-        excerpts: build.excerpts,
-        extractionMeta,
-        byteSize: pdfBytes.byteLength,
-        fetchedAt: at,
-        extractedAt: at,
-        updatedAt: at,
-      },
     });
     return { status: "extracted", contentVersion };
   } catch (error) {
@@ -485,7 +576,7 @@ export async function fetchAndExtractIssueDocument(
         where: { id: documentId },
         data: known.retryable
           ? { errorCode: known.code, updatedAt: at }
-          : { status: "failed", errorCode: known.code, updatedAt: at },
+          : { status: "failed", errorCode: known.code, extractVersion: IPO_EXTRACT_VERSION, updatedAt: at },
       }).catch(() => undefined);
       throw known;
     }

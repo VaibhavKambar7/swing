@@ -1,6 +1,6 @@
 import { Prisma, type PrismaClient } from "../../generated/prisma/client";
 import { marketDate } from "../market/calendar";
-import { sha256Hex, selectOfficialDocument } from "./documents";
+import { ipoDocumentFetchDedupeKey, needsIpoDocumentReextract, sha256Hex, selectOfficialDocument } from "./documents";
 import { fetchBoundedIpoResource, IpoNetworkError, IPO_SOURCE_HOSTS } from "./network";
 import {
   IPO_SOURCE_ID,
@@ -12,6 +12,8 @@ import {
   type RawIpoDocument,
 } from "./schema";
 import { deriveIpoStatus } from "./status";
+import { IPO_FULL_DOCUMENT_PROMPT_VERSION, isIpoResearchEnabled } from "./schema";
+import { ipoAnalysisBlockVersion, ipoAnalyzeJobDedupeKey } from "./research";
 
 export const IPO_MAX_JOBS_PER_REFRESH = 12;
 const IPO_SOURCE_MAX_BYTES = 3 * 1024 * 1024;
@@ -191,6 +193,8 @@ export async function refreshIpoSource(
           update: common,
         });
 
+        if (!isIpoResearchEnabled(issue.board)) continue;
+
         const candidate = selectOfficialDocument(issue.documentCandidates);
         if (!candidate) continue;
         const urlHash = sha256Hex(candidate.url);
@@ -222,23 +226,29 @@ export async function refreshIpoSource(
             },
           });
 
-        if (storedDocument.status === "pending") {
+        if (storedDocument.status === "pending" || needsIpoDocumentReextract(storedDocument)) {
           addJob({
             kind: "ipo.document.fetch",
-            dedupeKey: `ipo:document:fetch:${storedDocument.id}:${day}`,
+            dedupeKey: ipoDocumentFetchDedupeKey(storedDocument.id, day),
             payload: { documentId: storedDocument.id, analyze },
             maxAttempts: 4,
             runAfter: at,
           });
         } else if (analyze && storedDocument.status === "extracted" && storedDocument.contentVersion) {
           const priorAnalysis = await tx.ipoAnalysis.findFirst({
-            where: { documentId: storedDocument.id, documentVersion: storedDocument.contentVersion },
+            where: {
+              documentId: storedDocument.id,
+              documentVersion: storedDocument.contentVersion,
+              promptVersion: IPO_FULL_DOCUMENT_PROMPT_VERSION,
+            },
             select: { id: true },
           });
-          if (!priorAnalysis) {
+          const blocked = Boolean(storedDocument.analysisErrorCode) &&
+            storedDocument.analysisErrorVersion === ipoAnalysisBlockVersion(storedDocument.contentVersion);
+          if (!priorAnalysis && !blocked) {
             addJob({
               kind: "ipo.analyze",
-              dedupeKey: `ipo:analyze:${storedDocument.id}:${storedDocument.contentVersion}:${day}`,
+              dedupeKey: ipoAnalyzeJobDedupeKey(storedDocument.id, storedDocument.contentVersion, day),
               payload: { documentId: storedDocument.id },
               maxAttempts: 3,
               runAfter: at,

@@ -24,12 +24,15 @@ import { createMarketProvider } from "../market-data/registry";
 import { MarketDataError } from "../market-data/provider";
 
 import { followUpPayload, updateResearchFollowUps } from "../research/followups";
-import { fetchAndExtractIssueDocument, IpoDocumentError } from "../ipo/documents";
-import { analyzeIpoDocument } from "../ipo/research";
+import { fetchAndExtractIssueDocument, IpoDocumentError, ipoDocumentFetchDedupeKey, needsIpoDocumentReextract } from "../ipo/documents";
+import { analyzeIpoDocument, hasCompletedIpoFullAnalysis, isIpoAnalysisBlocked, ipoAnalyzeJobDedupeKey } from "../ipo/research";
+import { isIpoResearchEnabled } from "../ipo/schema";
 import { IpoSourceError, refreshIpoSource } from "../ipo/source";
+import { IPO_GMP_MAX_ATTEMPTS, IPO_GMP_MAX_SCOPE_REARMS, IPO_GMP_SCOPE_REARM_MS, IPO_GMP_SOURCE, IpoGmpError, refreshIpoGmp } from "../ipo/gmp";
+import { buildIpoGmpCommentaryInput, generateIpoGmpCommentary, ipoGmpCommentaryJobKey } from "../ipo/gmp-commentary";
 import { marketDate } from "../market/calendar";
 
-export const JOB_KINDS = ["news.pipeline", "announcements.research-item", "sources.collect", "research.followups", "prices.collect", "database.check", "announcements.fetch", "announcements.match", "announcements.filter", "announcements.analyze", "announcements.pipeline", "movements.research", "briefings.morning", "briefings.closing", "briefings.reassess", "ipo.source.refresh", "ipo.document.fetch", "ipo.analyze"] as const;
+export const JOB_KINDS = ["news.pipeline", "announcements.research-item", "sources.collect", "research.followups", "prices.collect", "database.check", "announcements.fetch", "announcements.match", "announcements.filter", "announcements.analyze", "announcements.pipeline", "movements.research", "briefings.morning", "briefings.closing", "briefings.reassess", "ipo.source.refresh", "ipo.document.fetch", "ipo.analyze", "ipo.gmp.refresh", "ipo.gmp.fetch", "ipo.gmp.commentary"] as const;
 const itemResearchPayload = z.object({ feedItemId: z.string().uuid() }).strict();
 const sourcePayload = z.object({ sourceId: z.string().min(1).max(100) }).strict();
 const emptyPayload = z.object({}).strict();
@@ -40,6 +43,8 @@ const briefingPayload = z.object({ sessionDate: z.string().date() }).strict();
 const ipoSourcePayload = z.object({ analyze: z.boolean().default(false) }).strict();
 const ipoDocumentPayload = z.object({ documentId: z.string().uuid(), analyze: z.boolean().default(false) }).strict();
 const ipoAnalyzePayload = z.object({ documentId: z.string().uuid() }).strict();
+const ipoGmpPayload = z.object({ day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), rearm: z.number().int().min(0).max(1).default(0) }).strict();
+const ipoGmpCommentaryPayload = z.object({ day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), inputHash: z.string().regex(/^[0-9a-f]{64}$/) }).strict();
 function nextIstDayStart(at: Date) {
   const [year, month, day] = marketDate(at).split("-").map(Number);
   return new Date(Date.UTC(year, month - 1, day + 1) - 5.5 * 3600000 + 60000);
@@ -48,7 +53,7 @@ const aiConfigurationErrors = ["missing_gemini_api_key", "invalid_gemini_model",
 
 export function validateJobPayload(kind: string, payload: unknown) {
   if (!(JOB_KINDS as readonly string[]).includes(kind)) throw new JobError("UNSUPPORTED_JOB_KIND", true);
-  const result = (kind === "announcements.research-item" ? itemResearchPayload : kind === "sources.collect" ? sourcePayload : kind === "research.followups" ? followUpPayload : kind === "prices.collect" ? priceJobSchema : ["briefings.morning", "briefings.closing", "briefings.reassess"].includes(kind) ? briefingPayload : kind === "movements.research" ? movementPayload : ["announcements.pipeline", "news.pipeline"].includes(kind) ? pipelinePayload : kind === "announcements.analyze" ? analysisPayload : kind === "ipo.source.refresh" ? ipoSourcePayload : kind === "ipo.document.fetch" ? ipoDocumentPayload : kind === "ipo.analyze" ? ipoAnalyzePayload : emptyPayload).safeParse(payload);
+  const result = (kind === "announcements.research-item" ? itemResearchPayload : kind === "sources.collect" ? sourcePayload : kind === "research.followups" ? followUpPayload : kind === "prices.collect" ? priceJobSchema : ["briefings.morning", "briefings.closing", "briefings.reassess"].includes(kind) ? briefingPayload : kind === "movements.research" ? movementPayload : ["announcements.pipeline", "news.pipeline"].includes(kind) ? pipelinePayload : kind === "announcements.analyze" ? analysisPayload : kind === "ipo.source.refresh" ? ipoSourcePayload : kind === "ipo.document.fetch" ? ipoDocumentPayload : kind === "ipo.analyze" ? ipoAnalyzePayload : ["ipo.gmp.refresh", "ipo.gmp.fetch"].includes(kind) ? ipoGmpPayload : kind === "ipo.gmp.commentary" ? ipoGmpCommentaryPayload : emptyPayload).safeParse(payload);
   if (!result.success) throw new JobError("INVALID_JOB_PAYLOAD", true);
   return result.data;
 }
@@ -74,6 +79,65 @@ export function createJobHandlers(db: PrismaClient, stages: PipelineStages = cre
     } catch (error) {
       if (error instanceof ResearchError && ["missing_gemini_api_key", "invalid_gemini_model", "missing_groq_api_key", "invalid_groq_model", "invalid_research_provider", "invalid_fallback_provider"].includes(error.code)) throw new JobError("AI_CONFIGURATION_REQUIRED", true);
       if (error instanceof AnnouncementFeedError && error.code === "invalid_url") throw new JobError("FEED_CONFIGURATION_REQUIRED", true);
+      throw error;
+    }
+    signal.throwIfAborted();
+  };
+  const gmpJob = (allowRearm: boolean): JobHandler => async (job, signal) => {
+    const payload = ipoGmpPayload.safeParse(job.payload);
+    if (!payload.success) throw new JobError("INVALID_JOB_PAYLOAD", true);
+    signal.throwIfAborted();
+    const day = payload.data.day;
+    const rearm = payload.data.rearm ?? 0;
+    try {
+      const result = await refreshIpoGmp(db, { day, at: new Date(), apiKey: process.env.IPO_GURU_API_KEY, signal });
+      signal.throwIfAborted();
+      if (result.status === "scope_missing") {
+        if (allowRearm && rearm < IPO_GMP_MAX_SCOPE_REARMS) {
+          await db.job.createMany({
+            data: [{
+              kind: "ipo.gmp.refresh",
+              dedupeKey: `ipo:gmp:${IPO_GMP_SOURCE}:${day}:rearm:${rearm + 1}`,
+              payload: { day, rearm: rearm + 1 },
+              maxAttempts: IPO_GMP_MAX_ATTEMPTS,
+              runAfter: new Date(Date.now() + IPO_GMP_SCOPE_REARM_MS),
+            }],
+            skipDuplicates: true,
+          });
+        }
+        return;
+      }
+      if (result.status === "scope_ready_wait") {
+        const runAfter = result.nextEligibleAt ?? new Date(Date.now() + 60_000);
+        const dedupeKey = job.kind === "ipo.gmp.refresh"
+          ? `ipo:gmp:${IPO_GMP_SOURCE}:${day}:fetch`
+          : `ipo:gmp:${IPO_GMP_SOURCE}:${day}:fetch:${runAfter.getTime()}`;
+        await db.job.createMany({
+          data: [{
+            kind: "ipo.gmp.fetch",
+            dedupeKey,
+            payload: { day },
+            maxAttempts: IPO_GMP_MAX_ATTEMPTS,
+            runAfter,
+          }],
+          skipDuplicates: true,
+        });
+        return;
+      }
+      if (result.status === "refreshed" && (result.availableCount ?? 0) > 0 && process.env.WORKER_IPO_GMP_AI_ENABLED === "true") {
+        const built = await buildIpoGmpCommentaryInput(db, day);
+        if (built) {
+          await enqueueJob(db, {
+            kind: "ipo.gmp.commentary",
+            dedupeKey: ipoGmpCommentaryJobKey(day, built.inputHash),
+            payload: { day, inputHash: built.inputHash },
+            maxAttempts: 3,
+          });
+        }
+      }
+    } catch (error) {
+      if (error instanceof JobError) throw error;
+      if (error instanceof IpoGmpError) throw new JobError(error.code, !error.retryable, error.retryAfterMs);
       throw error;
     }
     signal.throwIfAborted();
@@ -176,15 +240,43 @@ export function createJobHandlers(db: PrismaClient, stages: PipelineStages = cre
         const result = await fetchAndExtractIssueDocument(db, payload.data.documentId, { signal, at });
         signal.throwIfAborted();
         if (payload.data.analyze && (result.status === "extracted" || result.status === "already_extracted") && result.contentVersion) {
-          await enqueueJob(db, {
-            kind: "ipo.analyze",
-            dedupeKey: `ipo:analyze:${payload.data.documentId}:${result.contentVersion}:${marketDate(at)}`,
-            payload: { documentId: payload.data.documentId },
-            maxAttempts: 3,
+          const document = await db.ipoDocument.findUnique({
+            where: { id: payload.data.documentId },
+            select: { analysisErrorCode: true, analysisErrorVersion: true, issue: { select: { board: true } } },
           });
+          if (document && isIpoResearchEnabled(document.issue.board) && !isIpoAnalysisBlocked(document, result.contentVersion)) {
+            const completed = await hasCompletedIpoFullAnalysis(db, payload.data.documentId, result.contentVersion);
+            if (!completed) {
+              await enqueueJob(db, {
+                kind: "ipo.analyze",
+                dedupeKey: ipoAnalyzeJobDedupeKey(payload.data.documentId, result.contentVersion, marketDate(at)),
+                payload: { documentId: payload.data.documentId },
+                maxAttempts: 3,
+              });
+            }
+          }
         }
       } catch (error) {
         if (error instanceof IpoDocumentError) throw new JobError(error.code, !error.retryable);
+        throw error;
+      }
+      signal.throwIfAborted();
+    },
+    "ipo.gmp.refresh": gmpJob(true),
+    "ipo.gmp.fetch": gmpJob(true),
+    "ipo.gmp.commentary": async (job, signal) => {
+      const payload = ipoGmpCommentaryPayload.safeParse(job.payload);
+      if (!payload.success) throw new JobError("INVALID_JOB_PAYLOAD", true);
+      signal.throwIfAborted();
+      let provider;
+      try { provider = createBudgetedResearchProvider(db); }
+      catch { throw new JobError("AI_CONFIGURATION_REQUIRED", true); }
+      try {
+        await generateIpoGmpCommentary(db, payload.data.day, provider, signal, new Date(), { expectedInputHash: payload.data.inputHash });
+      } catch (error) {
+        if (error instanceof ResearchAllowanceError) return;
+        if (error instanceof ResearchError && aiConfigurationErrors.includes(error.code)) throw new JobError("AI_CONFIGURATION_REQUIRED", true);
+        if (error instanceof ResearchError) throw new JobError(error.code === "invalid_research_output" ? "IPO_GMP_AI_INVALID_OUTPUT" : "IPO_GMP_AI_FAILED");
         throw error;
       }
       signal.throwIfAborted();
@@ -193,11 +285,34 @@ export function createJobHandlers(db: PrismaClient, stages: PipelineStages = cre
       const payload = ipoAnalyzePayload.safeParse(job.payload);
       if (!payload.success) throw new JobError("INVALID_JOB_PAYLOAD", true);
       signal.throwIfAborted();
+      const target = await db.ipoDocument.findUnique({
+        where: { id: payload.data.documentId },
+        select: {
+          isCurrent: true, status: true, contentVersion: true, extractVersion: true,
+          contentHash: true, pageCount: true, byteSize: true,
+          issue: { select: { board: true } },
+        },
+      });
+      if (!target || !isIpoResearchEnabled(target.issue.board)) return;
+      if (!target.isCurrent) return;
+      if (needsIpoDocumentReextract(target)) {
+        await enqueueJob(db, {
+          kind: "ipo.document.fetch",
+          dedupeKey: ipoDocumentFetchDedupeKey(payload.data.documentId, marketDate(new Date())),
+          payload: { documentId: payload.data.documentId, analyze: true },
+          maxAttempts: 4,
+        });
+        return;
+      }
+      if (target.status !== "extracted" || !target.contentVersion) return;
       let provider;
       try { provider = createIpoBudgetedResearchProvider(db); }
       catch { throw new JobError("AI_CONFIGURATION_REQUIRED", true); }
       try {
-        await analyzeIpoDocument(db, payload.data.documentId, provider, signal);
+        const result = await analyzeIpoDocument(db, payload.data.documentId, provider, signal);
+        if (result.status === "in_progress") {
+          throw new JobError("IPO_ANALYSIS_IN_PROGRESS", false, result.retryAfterMs, true);
+        }
       } catch (error) {
         if (error instanceof ResearchAllowanceError) {
           const document = await db.ipoDocument.findUnique({ where: { id: payload.data.documentId }, select: { contentVersion: true } });
@@ -205,7 +320,7 @@ export function createJobHandlers(db: PrismaClient, stages: PipelineStages = cre
             const runAfter = nextIstDayStart(new Date());
             await db.job.createMany({ data: [{
               kind: "ipo.analyze",
-              dedupeKey: `ipo:analyze:deferred:${payload.data.documentId}:${document.contentVersion}:${marketDate(runAfter)}`,
+              dedupeKey: ipoAnalyzeJobDedupeKey(payload.data.documentId, document.contentVersion, marketDate(runAfter)),
               payload: { documentId: payload.data.documentId },
               maxAttempts: 3,
               runAfter,
@@ -213,7 +328,7 @@ export function createJobHandlers(db: PrismaClient, stages: PipelineStages = cre
           }
           return;
         }
-        if (error instanceof ResearchError && aiConfigurationErrors.includes(error.code)) throw new JobError("AI_CONFIGURATION_REQUIRED", true);
+        if (error instanceof ResearchError && (aiConfigurationErrors.includes(error.code) || error.code === "ipo_budget_required")) throw new JobError("AI_CONFIGURATION_REQUIRED", true);
         if (error instanceof ResearchError) throw new JobError(error.code === "invalid_research_output" ? "IPO_ANALYSIS_INVALID_OUTPUT" : "IPO_ANALYSIS_FAILED");
         throw error;
       }

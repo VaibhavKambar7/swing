@@ -7,8 +7,11 @@ import {
   getIpoIssueDetail,
   ipoIdSchema,
 } from "@/lib/ipo/queries";
+import { getIpoGmpHistory, getIpoGmpStatus } from "@/lib/ipo/gmp-queries";
 import {
   Citations,
+  extractionCoverageLabel,
+  formatBytes,
   formatCount,
   formatIsoDate,
   formatMinimumInvestment,
@@ -19,6 +22,7 @@ import {
   ReviewSection,
   sourceBadgeLabel,
 } from "../ipo-shared";
+import { IpoGmpDetail } from "../ipo-gmp";
 import styles from "../ipos.module.css";
 
 export default async function IpoDetail({
@@ -32,7 +36,10 @@ export default async function IpoDetail({
   const query = await searchParams;
   const rawScope = typeof query.scope === "string" ? query.scope : null;
   const scope = rawScope === "open" || rawScope === "upcoming" ? rawScope : null;
-  const backHref = scope ? `/ipos?scope=${scope}` : "/ipos";
+  const rawBoard = typeof query.board === "string" ? query.board : null;
+  const board = rawBoard === "mainboard" || rawBoard === "sme" ? rawBoard : null;
+  const backParams = [board ? `board=${board}` : null, scope ? `scope=${scope}` : null].filter(Boolean);
+  const backHref = backParams.length ? `/ipos?${backParams.join("&")}` : "/ipos";
   if (!ipoIdSchema.safeParse(id).success) notFound();
 
   const loaded = await loadRead(() => getIpoIssueDetail(getDatabase(), id));
@@ -47,6 +54,15 @@ export default async function IpoDetail({
   if (!loaded.data) notFound();
 
   const { issue, source } = loaded.data;
+  const gmpData = issue.board === "Mainboard"
+    ? await loadRead(async () => {
+      const [history, status] = await Promise.all([
+        getIpoGmpHistory(getDatabase(), issue.id),
+        getIpoGmpStatus(getDatabase()),
+      ]);
+      return { history, status };
+    })
+    : null;
   const analysis = issue.analysis;
   const document = issue.document;
   const links = officialLinks(issue);
@@ -69,9 +85,6 @@ export default async function IpoDetail({
     { label: "Listing", value: formatIsoDate(issue.dates.listing) },
   ];
 
-  const coverage = document
-    ? `${document.excerptCount} bounded page excerpts${document.pageCount ? ` from a ${document.pageCount}-page document` : ""} (${document.excerptChars.toLocaleString("en-IN")} chars)`
-    : null;
 
   return (
     <>
@@ -79,7 +92,6 @@ export default async function IpoDetail({
       <div className={styles.page}>
         <div className={styles.detailTop}>
           <Link className={styles.backLink} href={backHref}>← Back to IPOs</Link>
-          <IpoSourceStrip source={source} />
         </div>
 
         <section className={styles.detailHero}>
@@ -91,9 +103,15 @@ export default async function IpoDetail({
               </div>
               {issue.brand && <p className={styles.brand}>Brand: {issue.brand}</p>}
             </div>
-            <span className={`${styles.priority} ${priorityClass(analysis?.reviewPriority)}`} aria-label="Review priority">
-              {analysis ? analysis.priorityLabel : "Pending"}
-            </span>
+            {issue.researchDisabled ? (
+              <span className={`${styles.priority} ${styles.priorityPending}`} aria-label="Research status">
+                SME · Info only
+              </span>
+            ) : (
+              <span className={`${styles.priority} ${priorityClass(analysis?.reviewPriority)}`} aria-label="Review priority">
+                {analysis ? analysis.priorityLabel : "Pending"}
+              </span>
+            )}
           </div>
 
           <dl className={styles.detailFacts}>
@@ -147,14 +165,38 @@ export default async function IpoDetail({
 
         <section className={styles.detailSection}>
           <h2 className={styles.detailHeading}>Assessment &amp; page evidence</h2>
-          {analysis ? (
+          {issue.researchDisabled ? (
+            <div className={styles.pendingBox}>
+              <span className={styles.pendingLabel}>SME · Info only</span>
+              <span>SME IPO is shown for information only. AI research, investment priority and GMP are disabled for SME issues; offer facts are shown.</span>
+            </div>
+          ) : analysis ? (
             <>
+              {!analysis.fullDocument && (
+                <div className={styles.pendingBox}>
+                  <span className={styles.pendingLabel}>Legacy excerpt-only review</span>
+                  <span>{analysis.coverageLabel}. {issue.pendingReason ?? "A full-document PDF review is pending."}</span>
+                </div>
+              )}
               <ReviewSection label="Summary" section={analysis.summary} />
               <div className={styles.sectionGrid}>
-                <ReviewSection label="Performance · revenue, profit, cash flow, debt" section={analysis.performance} />
+                <ReviewSection label="Performance &amp; financials · revenue, profit, cash flow, debt" section={analysis.performance} />
                 <ReviewSection label="Use of proceeds" section={analysis.useOfProceeds} />
-                <ReviewSection label="Valuation (where available)" section={analysis.valuation} />
+                <ReviewSection label="Valuation (where disclosed)" section={analysis.valuation} />
               </div>
+              {analysis.financialMetrics.length > 0 && (
+                <div className={styles.section}>
+                  <span className={styles.sectionLabel}>Disclosed financials</span>
+                  <dl className={styles.offerGrid}>
+                    {analysis.financialMetrics.map((metric, index) => (
+                      <div key={`${analysis.id}:metric:${index}`}>
+                        <dt>{metric.label} · {metric.period}</dt>
+                        <dd>{metric.value}<Citations citations={metric.citations} /></dd>
+                      </div>
+                    ))}
+                  </dl>
+                </div>
+              )}
               <div className={styles.section}>
                 <span className={styles.sectionLabel}>Risks</span>
                 <ul className={styles.riskList}>
@@ -175,18 +217,22 @@ export default async function IpoDetail({
                 </div>
               )}
               <p className={styles.provenance}>
-                Background review by {analysis.provider}/{analysis.model} · {time(analysis.createdAt)}.
-                {coverage ? ` Evidence coverage: ${coverage}.` : ""} This is a bounded excerpt review, not a full prospectus review. Review priorities are research leads, not investment advice. Verify the original document before acting.
+                {analysis.fullDocument ? "Full-document review" : "Legacy excerpt-only review"} by {analysis.provider}/{analysis.model} · {time(analysis.createdAt)}.
+                {" "}{analysis.coverageLabel}. Review priorities are research leads, not investment advice. Verify the original document before acting.
               </p>
             </>
           ) : (
             <div className={styles.pendingBox}>
               <span className={styles.pendingLabel}>Pending</span>
               <span>{issue.pendingReason ?? "Official document evidence or background review is pending."}</span>
-              {document?.errorCode && <code className={styles.pendingCode}>{document.errorCode}</code>}
+              {(document?.reviewErrorCode ?? document?.errorCode) && (
+                <code className={styles.pendingCode}>{document.reviewErrorCode ?? document.errorCode}</code>
+              )}
             </div>
           )}
         </section>
+
+        {gmpData?.ok && <IpoGmpDetail history={gmpData.data.history} status={gmpData.data.status} />}
 
         <details className={styles.techDetails}>
           <summary className={styles.techSummary}>Source &amp; extraction details</summary>
@@ -201,8 +247,11 @@ export default async function IpoDetail({
                 <>
                   <div><dt>Document status</dt><dd>{document.status}</dd></div>
                   {document.errorCode && <div><dt>Document error</dt><dd><code className={styles.pendingCode}>{document.errorCode}</code></dd></div>}
+                  {document.reviewErrorCode && <div><dt>Review error</dt><dd><code className={styles.pendingCode}>{document.reviewErrorCode}</code></dd></div>}
                   <div><dt>Pages</dt><dd>{document.pageCount === null ? "Not stated" : document.pageCount.toLocaleString("en-IN")}</dd></div>
-                  <div><dt>Excerpt coverage</dt><dd>{document.excerptCount.toLocaleString("en-IN")} excerpts · {document.excerptChars.toLocaleString("en-IN")} chars{document.extractionTruncated === true ? " · selection truncated" : document.extractionTruncated === false ? " · not truncated" : ""}</dd></div>
+                  <div><dt>Full PDF storage</dt><dd>{document.fullPdfStored ? `Stored · ${formatBytes(document.pdfByteSize)}` : "Not stored yet"}</dd></div>
+                  <div><dt>Document coverage</dt><dd>{extractionCoverageLabel(document)}{document.extractionTruncated === true ? " · legacy selection truncated" : ""}</dd></div>
+                  {analysis && <div><dt>Review input mode</dt><dd>{analysis.inputMode === "full_pdf" ? "Full PDF (native)" : "Legacy excerpts"}</dd></div>}
                 </>
               ) : (
                 <div><dt>Document</dt><dd>No official document link in the cached source</dd></div>
@@ -210,6 +259,8 @@ export default async function IpoDetail({
             </dl>
           </div>
         </details>
+
+        <IpoSourceStrip source={source} />
       </div>
     </>
   );

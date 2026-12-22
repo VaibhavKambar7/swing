@@ -654,7 +654,7 @@ model ResearchAllowanceUse {
   startedAt   DateTime @default(now()) @map("started_at") @db.Timestamptz(6)
   completedAt DateTime? @map("completed_at") @db.Timestamptz(6)
 
-  @@index([day, status], map: "research_allowance_day_idx")
+  @@index([day, purpose, status], map: "research_allowance_day_idx")
   @@map("research_allowance_uses")
 }
 
@@ -737,10 +737,13 @@ model IpoDocument {
   byteSize       Int?      @map("byte_size")
   fetchedAt      DateTime? @map("fetched_at") @db.Timestamptz(6)
   extractedAt    DateTime? @map("extracted_at") @db.Timestamptz(6)
+  analysisErrorCode    String? @map("analysis_error_code")
+  analysisErrorVersion String? @map("analysis_error_version")
   attempts       Int       @default(0)
   createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt      DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
   issue          IpoIssue  @relation(fields: [issueId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "ipo_documents_issue_fk")
+  pdf            IpoDocumentPdf?
   analyses       IpoAnalysis[]
 
   @@unique([issueId, urlHash], map: "ipo_documents_issue_url_unique")
@@ -749,7 +752,21 @@ model IpoDocument {
   @@map("ipo_documents")
 }
 
+// Durable full-PDF bytes for one official offer document; bounded by fetch limit.
+model IpoDocumentPdf {
+  documentId String      @id @map("document_id") @db.Uuid
+  sha256     String
+  byteSize   Int         @map("byte_size")
+  bytes      Bytes
+  storedAt   DateTime    @default(now()) @map("stored_at") @db.Timestamptz(6)
+  document   IpoDocument @relation(fields: [documentId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "ipo_document_pdfs_document_fk")
+
+  @@map("ipo_document_pdfs")
+}
+
 // Validated assessments keyed to a document content/extraction version.
+// Full-PDF assessments are deduplicated by document + SHA version + prompt
+// version regardless of provider/model via the unique dedupeKey.
 model IpoAnalysis {
   id              String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   documentId      String      @map("document_id") @db.Uuid
@@ -757,6 +774,9 @@ model IpoAnalysis {
   provider        String
   model           String
   promptVersion   String      @map("prompt_version")
+  inputMode       String      @default("excerpts") @map("input_mode")
+  coverage        Json        @default("{}") @db.JsonB
+  dedupeKey       String?     @unique @map("dedupe_key")
   inputHash       String      @map("input_hash")
   inputSnapshot   Json        @map("input_snapshot") @db.JsonB
   reviewPriority  String      @map("review_priority")
@@ -770,4 +790,116 @@ model IpoAnalysis {
   @@unique([documentId, documentVersion, provider, model, promptVersion, inputHash], map: "ipo_analyses_input_unique")
   @@index([documentId, documentVersion, createdAt], map: "ipo_analyses_doc_version_idx")
   @@map("ipo_analyses")
+}
+
+// Durable in-flight claim for full-PDF IPO analysis per document/version/prompt.
+// Bounded lease lets crashed workers be reclaimed safely.
+model IpoAnalysisClaim {
+  dedupeKey       String   @id @map("dedupe_key")
+  documentId      String   @map("document_id") @db.Uuid
+  documentVersion String   @map("document_version")
+  promptVersion   String   @map("prompt_version")
+  lockedBy        String   @map("locked_by")
+  lockedUntil     DateTime @map("locked_until") @db.Timestamptz(6)
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  @@index([documentId, documentVersion], map: "ipo_analysis_claims_doc_idx")
+  @@map("ipo_analysis_claims")
+}
+
+// Daily unofficial Mainboard-only GMP run metadata. A failed or missing-scope
+// run never overwrites prior snapshot rows.
+model IpoGmpRun {
+  id                String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  source            String
+  day               DateTime  @db.Date
+  status            String
+  errorCode         String?   @map("error_code")
+  observedAt        DateTime  @map("observed_at") @db.Timestamptz(6)
+  lastAttemptAt     DateTime  @map("last_attempt_at") @db.Timestamptz(6)
+  lastSuccessAt     DateTime? @map("last_success_at") @db.Timestamptz(6)
+  sourceCount       Int       @default(0) @map("source_count")
+  mainboardCount    Int       @default(0) @map("mainboard_count")
+  smeExcludedCount  Int       @default(0) @map("sme_excluded_count")
+  activeSourceCount Int       @default(0) @map("active_source_count")
+  matchedCount      Int       @default(0) @map("matched_count")
+  availableCount    Int       @default(0) @map("available_count")
+  missingCount      Int       @default(0) @map("missing_count")
+  unmatchedCount    Int       @default(0) @map("unmatched_count")
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  @@unique([source, day], map: "ipo_gmp_runs_source_day_unique")
+  @@index([day], map: "ipo_gmp_runs_day_idx")
+  @@map("ipo_gmp_runs")
+}
+
+// Immutable daily GMP observation per source slug and/or matched Mainboard
+// issue. signed_gmp is nullable; zero is a real reading. Missing/unmatched rows
+// are retained instead of inferred or backfilled.
+model IpoGmpSnapshot {
+  id            String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  source        String
+  sourceSlug    String?   @map("source_slug")
+  issueId       String?   @map("issue_id") @db.Uuid
+  issueName     String?   @map("issue_name")
+  board         String?
+  day           DateTime  @db.Date
+  observedAt    DateTime  @map("observed_at") @db.Timestamptz(6)
+  quoteAt       DateTime? @map("quote_at") @db.Timestamptz(6)
+  quoteDateIST  DateTime? @map("quote_date_ist") @db.Date
+  signedGmp     Decimal?  @map("signed_gmp") @db.Decimal(14, 4)
+  percentage    Decimal?  @db.Decimal(12, 4)
+  rawPrice      String?   @map("raw_price")
+  status        String
+  errorCode     String?   @map("error_code")
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@unique([source, sourceSlug, day], map: "ipo_gmp_snapshots_source_slug_day_unique")
+  @@unique([source, issueId, day], map: "ipo_gmp_snapshots_issue_day_unique")
+  @@index([issueId, day], map: "ipo_gmp_snapshots_issue_day_idx")
+  @@index([day], map: "ipo_gmp_snapshots_day_idx")
+  @@index([status], map: "ipo_gmp_snapshots_status_idx")
+  @@map("ipo_gmp_snapshots")
+}
+
+// Durable IPO Guru request pacing and cached key-scope diagnostics.
+// Quota day and next-request timestamps survive worker restarts and attempts.
+model IpoGmpApiState {
+  source          String    @id
+  day             DateTime  @db.Date
+  requestsUsed    Int       @default(0) @map("requests_used")
+  nextRequestAt   DateTime? @map("next_request_at") @db.Timestamptz(6)
+  lastRequestAt   DateTime? @map("last_request_at") @db.Timestamptz(6)
+  scopeCheckedDay DateTime? @map("scope_checked_day") @db.Date
+  scopeCheckedAt  DateTime? @map("scope_checked_at") @db.Timestamptz(6)
+  scopeHasGmp     Boolean?  @map("scope_has_gmp")
+  scopePlan       String?   @map("scope_plan")
+  keyFingerprint  String?   @map("key_fingerprint")
+  updatedAt       DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  @@map("ipo_gmp_api_states")
+}
+
+// Optional daily AI commentary over immutable verified Mainboard GMP snapshots.
+// Deduplicated by source/day/inputHash; no financial-PDF input is used.
+model IpoGmpCommentary {
+  id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  source        String
+  day           DateTime @db.Date
+  inputHash     String   @map("input_hash")
+  promptVersion String   @map("prompt_version")
+  provider      String
+  model         String
+  commentary    String
+  uncertainties Json     @db.JsonB
+  inputSnapshot Json     @map("input_snapshot") @db.JsonB
+  inputTokens   Int?     @map("input_tokens")
+  outputTokens  Int?     @map("output_tokens")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@unique([source, day, inputHash, promptVersion], map: "ipo_gmp_commentaries_source_day_hash_prompt_unique")
+  @@index([source, day], map: "ipo_gmp_commentaries_day_idx")
+  @@map("ipo_gmp_commentaries")
 }

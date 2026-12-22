@@ -2,19 +2,24 @@ import { z } from "zod";
 import type { Prisma, PrismaClient } from "../../generated/prisma/client";
 import { marketDate } from "../market/calendar";
 import {
+  IPO_FULL_DOCUMENT_PROMPT_VERSION,
+  IPO_FULL_PDF_INPUT_MODE,
   IPO_RESEARCH_PROMPT_VERSION,
   IPO_REVIEW_PRIORITY_LABELS,
   IPO_SOURCE_DOCS_URL,
   IPO_SOURCE_ID,
   IPO_SOURCE_URL,
   IPO_TRACKER_URL,
+  ipoFullDocumentSchemaFor,
   ipoResearchSchemaFor,
+  isIpoResearchEnabled,
   type IpoReviewPriority,
 } from "./schema";
 import { deriveIpoStatus, ipoSourceFreshness, type IpoLifecycleStatus } from "./status";
 
 export const ipoFiltersSchema = z.object({
   scope: z.enum(["open", "upcoming"]).default("open"),
+  board: z.enum(["mainboard", "sme"]).default("mainboard"),
 });
 export type IpoFilters = z.infer<typeof ipoFiltersSchema>;
 export const ipoIdSchema = z.string().uuid();
@@ -34,10 +39,21 @@ const evidenceSchema = z.array(z.object({
   kind: z.string().max(60),
   url: z.string().max(3000),
   fileUrl: z.string().max(3000).nullable().optional(),
-})).max(20);
+})).max(250);
 
 export type IpoCitation = z.infer<typeof evidenceSchema>[number];
 export type IpoSectionView = { text: string; citations: IpoCitation[] };
+export type IpoFinancialMetricView = { label: string; value: string; period: string; citations: IpoCitation[] };
+export type IpoAnalysisCoverage = {
+  inputMode: "full_pdf" | "excerpts";
+  fullDocument: boolean;
+  pageCount: number | null;
+  includedExcerptCount?: number;
+  excerptChars?: number;
+  truncated?: boolean;
+  pdfByteSize?: number | null;
+  pdfSha256?: string | null;
+};
 export type IpoAnalysisView = {
   id: string;
   provider: string;
@@ -45,8 +61,13 @@ export type IpoAnalysisView = {
   createdAt: Date;
   reviewPriority: IpoReviewPriority;
   priorityLabel: string;
+  inputMode: "full_pdf" | "excerpts";
+  fullDocument: boolean;
+  coverage: IpoAnalysisCoverage;
+  coverageLabel: string;
   summary: IpoSectionView;
   performance: IpoSectionView;
+  financialMetrics: IpoFinancialMetricView[];
   useOfProceeds: IpoSectionView;
   valuation: IpoSectionView;
   risks: IpoSectionView[];
@@ -61,10 +82,13 @@ export type IpoDocumentView = {
   kind: string;
   status: string;
   errorCode: string | null;
+  reviewErrorCode: string | null;
   pageCount: number | null;
   excerptCount: number;
   excerptChars: number;
   extractionTruncated: boolean | null;
+  fullPdfStored: boolean;
+  pdfByteSize: number | null;
 };
 
 export type IpoIssueView = {
@@ -92,6 +116,7 @@ export type IpoIssueView = {
   rhpUrl: string | null;
   drhpUrl: string | null;
   trackerUrl: string | null;
+  researchDisabled: boolean;
   document: IpoDocumentView | null;
   analysis: IpoAnalysisView | null;
   pendingReason: string | null;
@@ -121,20 +146,29 @@ const ipoIssueInclude = {
     orderBy: [{ updatedAt: "desc" as const }, { id: "desc" as const }],
     take: 1,
     include: {
+      pdf: { select: { sha256: true, byteSize: true } },
       analyses: {
-        where: { promptVersion: IPO_RESEARCH_PROMPT_VERSION },
+        where: {
+          promptVersion: { in: [IPO_FULL_DOCUMENT_PROMPT_VERSION, IPO_RESEARCH_PROMPT_VERSION] },
+        },
         orderBy: [{ createdAt: "desc" as const }, { id: "desc" as const }],
-        take: 8,
+        take: 24,
       },
     },
   },
 } satisfies Prisma.IpoIssueInclude;
 
 type IpoIssueRow = Prisma.IpoIssueGetPayload<{
-  include: { documents: { include: { analyses: true } } };
+  include: typeof ipoIssueInclude;
 }>;
 
-const extractionMetaSchema = z.object({ truncated: z.boolean().optional() }).loose();
+const extractionMetaSchema = z.object({
+  truncated: z.boolean().optional(),
+  inputMode: z.string().optional(),
+  fullPdf: z.boolean().optional(),
+  fullPdfStored: z.boolean().optional(),
+  pdfByteSize: z.number().int().positive().optional(),
+}).loose();
 
 function safeErrorCode(value: string | null): string | null {
   return value && /^[A-Z][A-Z0-9_]{0,99}$/.test(value) ? value : null;
@@ -175,7 +209,53 @@ function resolveSection(
   return { text: section.text, citations };
 }
 
-function resolveAnalysis(row: {
+const fullCoverageSchema = z.object({
+  inputMode: z.literal(IPO_FULL_PDF_INPUT_MODE),
+  fullDocument: z.literal(true),
+  pageCount: z.number().int().positive().max(100_000),
+  pdfSha256: z.string().regex(/^[0-9a-f]{64}$/).optional(),
+  pdfByteSize: z.number().int().positive().optional(),
+  promptVersion: z.string().optional(),
+}).loose();
+
+const legacySnapshotSchema = z.object({
+  extractedPageCount: z.number().int().nonnegative().optional(),
+  includedExcerptCount: z.number().int().nonnegative().optional(),
+  contentTruncated: z.boolean().optional(),
+  excerpts: z.array(z.object({ text: z.string() }).loose()).optional(),
+}).loose();
+
+function resolveFinancialMetric(
+  metric: { label: string; value: string; period: string; evidenceIds: string[] },
+  evidenceById: Map<string, IpoCitation>,
+): IpoFinancialMetricView | null {
+  const citations: IpoCitation[] = [];
+  for (const id of metric.evidenceIds) {
+    const citation = evidenceById.get(id);
+    if (!citation) return null;
+    citations.push(citation);
+  }
+  return { label: metric.label, value: metric.value, period: metric.period, citations };
+}
+
+function evidenceByIdFor(
+  evidence: IpoCitation[],
+  pageCount: number | null,
+  requirePageId: boolean,
+): Map<string, IpoCitation> | null {
+  const evidenceById = new Map(evidence.map((entry) => [entry.id, entry]));
+  if (evidenceById.size !== evidence.length) return null;
+  for (const entry of evidence) {
+    if (entry.id !== `page:${entry.page}`) {
+      if (requirePageId) return null;
+      continue;
+    }
+    if (pageCount !== null && entry.page > pageCount) return null;
+  }
+  return evidenceById;
+}
+
+function resolveLegacyAnalysis(row: {
   id: string;
   provider: string;
   model: string;
@@ -183,12 +263,11 @@ function resolveAnalysis(row: {
   reviewPriority: string;
   assessment: unknown;
   evidence: unknown;
-}): IpoAnalysisView | null {
-  const evidence = evidenceSchema.safeParse(row.evidence);
-  if (!evidence.success) return null;
-  const evidenceById = new Map(evidence.data.map((entry) => [entry.id, entry]));
-  if (evidenceById.size !== evidence.data.length) return null;
-  const parsed = ipoResearchSchemaFor(evidence.data.map((entry) => entry.id)).safeParse(row.assessment);
+  inputSnapshot: unknown;
+}, evidence: IpoCitation[], documentPageCount: number | null): IpoAnalysisView | null {
+  const evidenceById = evidenceByIdFor(evidence, documentPageCount, false);
+  if (!evidenceById) return null;
+  const parsed = ipoResearchSchemaFor(evidence.map((entry) => entry.id)).safeParse(row.assessment);
   if (!parsed.success) return null;
   const assessment = parsed.data;
   if (assessment.reviewPriority !== row.reviewPriority) return null;
@@ -203,6 +282,23 @@ function resolveAnalysis(row: {
     risks.push(resolved);
   }
   if (!summary || !performance || !useOfProceeds || !valuation) return null;
+  const snap = legacySnapshotSchema.safeParse(row.inputSnapshot);
+  const snapshot = snap.success ? snap.data : {};
+  const pageCount = snapshot.extractedPageCount ?? documentPageCount;
+  const excerptCount = snapshot.includedExcerptCount ?? evidence.length;
+  const excerptChars = snapshot.excerpts
+    ? snapshot.excerpts.reduce((sum, entry) => sum + entry.text.length, 0)
+    : undefined;
+  const coverage: IpoAnalysisCoverage = {
+    inputMode: "excerpts",
+    fullDocument: false,
+    pageCount,
+    includedExcerptCount: excerptCount,
+    ...(excerptChars !== undefined ? { excerptChars } : {}),
+    ...(snapshot.contentTruncated !== undefined ? { truncated: snapshot.contentTruncated } : {}),
+  };
+  const pagesLabel = pageCount ? `${pageCount}-page document` : "document";
+  const coverageLabel = `Legacy excerpt-only review: ${excerptCount} selected page excerpts from a ${pagesLabel}; not a full-PDF review`;
   return {
     id: row.id,
     provider: row.provider,
@@ -210,8 +306,13 @@ function resolveAnalysis(row: {
     createdAt: row.createdAt,
     reviewPriority: assessment.reviewPriority,
     priorityLabel: IPO_REVIEW_PRIORITY_LABELS[assessment.reviewPriority],
+    inputMode: "excerpts",
+    fullDocument: false,
+    coverage,
+    coverageLabel,
     summary,
     performance,
+    financialMetrics: [],
     useOfProceeds,
     valuation,
     risks,
@@ -219,13 +320,129 @@ function resolveAnalysis(row: {
   };
 }
 
-function pendingReason(document: IpoDocumentView | null, analysis: IpoAnalysisView | null): string | null {
+function resolveFullAnalysis(row: {
+  id: string;
+  provider: string;
+  model: string;
+  createdAt: Date;
+  reviewPriority: string;
+  assessment: unknown;
+  evidence: unknown;
+  coverage: unknown;
+}, evidence: IpoCitation[], documentPageCount: number | null): IpoAnalysisView | null {
+  const coverage = fullCoverageSchema.safeParse(row.coverage);
+  if (!coverage.success) return null;
+  if (documentPageCount === null || documentPageCount !== coverage.data.pageCount) return null;
+  const pageCount = documentPageCount;
+  const evidenceById = evidenceByIdFor(evidence, pageCount, true);
+  if (!evidenceById) return null;
+  const parsed = ipoFullDocumentSchemaFor(pageCount).safeParse(row.assessment);
+  if (!parsed.success) return null;
+  const assessment = parsed.data;
+  if (assessment.reviewPriority !== row.reviewPriority) return null;
+  const summary = resolveSection(assessment.summary, evidenceById);
+  const performance = resolveSection(assessment.performance, evidenceById);
+  const useOfProceeds = resolveSection(assessment.useOfProceeds, evidenceById);
+  const valuation = resolveSection(assessment.valuation, evidenceById);
+  const risks: IpoSectionView[] = [];
+  for (const risk of assessment.risks) {
+    const resolved = resolveSection(risk, evidenceById);
+    if (!resolved) return null;
+    risks.push(resolved);
+  }
+  const financialMetrics: IpoFinancialMetricView[] = [];
+  for (const metric of assessment.financialMetrics) {
+    const resolved = resolveFinancialMetric(metric, evidenceById);
+    if (!resolved) return null;
+    financialMetrics.push(resolved);
+  }
+  if (!summary || !performance || !useOfProceeds || !valuation) return null;
+  const analysisCoverage: IpoAnalysisCoverage = {
+    inputMode: "full_pdf",
+    fullDocument: true,
+    pageCount,
+    pdfByteSize: coverage.data.pdfByteSize ?? null,
+    pdfSha256: coverage.data.pdfSha256 ?? null,
+  };
+  const sizeLabel = coverage.data.pdfByteSize
+    ? `, ${(coverage.data.pdfByteSize / (1024 * 1024)).toFixed(1)} MB`
+    : "";
+  const coverageLabel = `Full-document review: complete ${pageCount}-page PDF${sizeLabel} supplied once natively`;
+  return {
+    id: row.id,
+    provider: row.provider,
+    model: row.model,
+    createdAt: row.createdAt,
+    reviewPriority: assessment.reviewPriority,
+    priorityLabel: IPO_REVIEW_PRIORITY_LABELS[assessment.reviewPriority],
+    inputMode: "full_pdf",
+    fullDocument: true,
+    coverage: analysisCoverage,
+    coverageLabel,
+    summary,
+    performance,
+    financialMetrics,
+    useOfProceeds,
+    valuation,
+    risks,
+    uncertainties: assessment.uncertainties,
+  };
+}
+
+function resolveAnalysis(row: {
+  id: string;
+  provider: string;
+  model: string;
+  createdAt: Date;
+  reviewPriority: string;
+  assessment: unknown;
+  evidence: unknown;
+  inputMode?: string;
+  coverage?: unknown;
+  inputSnapshot?: unknown;
+}, documentPageCount: number | null): IpoAnalysisView | null {
+  const evidence = evidenceSchema.safeParse(row.evidence);
+  if (!evidence.success) return null;
+  const full = row.inputMode === IPO_FULL_PDF_INPUT_MODE;
+  return full
+    ? resolveFullAnalysis({
+      id: row.id,
+      provider: row.provider,
+      model: row.model,
+      createdAt: row.createdAt,
+      reviewPriority: row.reviewPriority,
+      assessment: row.assessment,
+      evidence: row.evidence,
+      coverage: row.coverage,
+    }, evidence.data, documentPageCount)
+    : resolveLegacyAnalysis({
+      id: row.id,
+      provider: row.provider,
+      model: row.model,
+      createdAt: row.createdAt,
+      reviewPriority: row.reviewPriority,
+      assessment: row.assessment,
+      evidence: row.evidence,
+      inputSnapshot: row.inputSnapshot,
+    }, evidence.data, documentPageCount);
+}
+
+function pendingReason(
+  document: IpoDocumentView | null,
+  analysis: IpoAnalysisView | null,
+  researchDisabled: boolean,
+): string | null {
+  if (researchDisabled) return null;
   if (!document) return "No official RHP or prospectus link was found in the cached source.";
   if (document.status === "pending") return "Official document fetch and extraction are pending in the worker.";
-  if (document.status === "insufficient") return "Official document text did not contain enough financially relevant excerpts for a reliable review.";
+  if (document.status === "insufficient") return "Legacy document text extraction was insufficient; full-PDF review is pending.";
   if (document.status === "failed") return "The official document could not be fetched or extracted.";
-  if (document.status === "extracted" && !analysis) return "Official document extracted; background review is pending.";
-  return analysis ? null : "Background review is not available yet.";
+  if (document.status === "extracted" && analysis?.fullDocument) return null;
+  if (document.reviewErrorCode) {
+    return `${analysis ? "Legacy excerpt-only analysis shown. " : ""}Full-document review pending with error ${document.reviewErrorCode}.`;
+  }
+  if (analysis) return "Legacy excerpt-only analysis shown; full-document PDF review is pending.";
+  return "Official document extracted; full-document background review is pending.";
 }
 
 function mapIpoIssue(issue: IpoIssueRow, at: Date): IpoIssueView {
@@ -234,6 +451,7 @@ function mapIpoIssue(issue: IpoIssueRow, at: Date): IpoIssueView {
   const dates = parseDates(issue.dates);
   const row = issue.documents[0] ?? null;
   const extractionMeta = row ? extractionMetaSchema.safeParse(row.extractionMeta) : null;
+  const researchDisabled = !isIpoResearchEnabled(issue.board);
   const document: IpoDocumentView | null = row ? {
     id: row.id,
     url: row.url,
@@ -242,15 +460,40 @@ function mapIpoIssue(issue: IpoIssueRow, at: Date): IpoIssueView {
     kind: row.kind,
     status: row.status,
     errorCode: safeErrorCode(row.errorCode),
+    reviewErrorCode: row.contentVersion && row.analysisErrorVersion === `${row.contentVersion}:${IPO_FULL_DOCUMENT_PROMPT_VERSION}`
+      ? safeErrorCode(row.analysisErrorCode)
+      : null,
     pageCount: row.pageCount,
     excerptCount: row.excerptCount,
     excerptChars: row.excerptChars,
     extractionTruncated: extractionMeta?.success ? extractionMeta.data.truncated === true : null,
+    fullPdfStored: Boolean(row.pdf) || Boolean(extractionMeta?.success && extractionMeta.data.fullPdfStored === true),
+    pdfByteSize: row.pdf?.byteSize ?? (extractionMeta?.success ? extractionMeta.data.pdfByteSize ?? null : null),
   } : null;
-  const analysisRow = row && row.status === "extracted" && row.contentVersion
-    ? row.analyses.find((entry) => entry.documentVersion === row.contentVersion) ?? null
-    : null;
-  const analysis = analysisRow ? resolveAnalysis(analysisRow) : null;
+  let analysis: IpoAnalysisView | null = null;
+  if (!researchDisabled && row && row.status === "extracted" && row.contentVersion) {
+    const candidates = row.analyses.filter((entry) => entry.documentVersion === row.contentVersion);
+    for (const entry of candidates) {
+      if (entry.inputMode === IPO_FULL_PDF_INPUT_MODE) {
+        const resolved = resolveAnalysis(entry, row.pageCount);
+        if (resolved?.fullDocument) {
+          analysis = resolved;
+          break;
+        }
+      }
+    }
+    if (!analysis) {
+      for (const entry of candidates) {
+        if (entry.inputMode !== IPO_FULL_PDF_INPUT_MODE) {
+          const resolved = resolveAnalysis(entry, row.pageCount);
+          if (resolved && !resolved.fullDocument) {
+            analysis = resolved;
+            break;
+          }
+        }
+      }
+    }
+  }
   return {
     id: issue.id,
     sourceId: issue.sourceId,
@@ -276,9 +519,10 @@ function mapIpoIssue(issue: IpoIssueRow, at: Date): IpoIssueView {
     rhpUrl: issue.rhpUrl,
     drhpUrl: issue.drhpUrl,
     trackerUrl: issue.trackerUrl,
+    researchDisabled,
     document,
     analysis,
-    pendingReason: pendingReason(document, analysis),
+    pendingReason: pendingReason(document, analysis, researchDisabled),
   };
 }
 
@@ -317,12 +561,14 @@ export async function getIpoTracker(
   });
 
   const mapped: IpoIssueView[] = issues.map((issue) => mapIpoIssue(issue, at));
+  const boardIssues = mapped.filter((issue) =>
+    filters.board === "sme" ? issue.board === "SME" : issue.board === "Mainboard");
 
   const counts = {
-    open: mapped.filter((issue) => issue.status === "open").length,
-    upcoming: mapped.filter((issue) => issue.status === "upcoming").length,
+    open: boardIssues.filter((issue) => issue.status === "open").length,
+    upcoming: boardIssues.filter((issue) => issue.status === "upcoming").length,
   };
-  const items = mapped
+  const items = boardIssues
     .filter((issue) => issue.status === filters.scope)
     .sort((a, b) =>
       filters.scope === "open"

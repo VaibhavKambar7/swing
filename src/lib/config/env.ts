@@ -37,6 +37,9 @@ const envSchema = z.object({
   WORKER_POSTOPEN_ENABLED: z.enum(["true", "false"]).default("false").transform((value) => value === "true"),
   WORKER_IPO_ENABLED: z.enum(["true", "false"]).default("false").transform((value) => value === "true"),
   WORKER_IPO_AI_ENABLED: z.enum(["true", "false"]).default("false").transform((value) => value === "true"),
+  WORKER_IPO_GMP_ENABLED: z.enum(["true", "false"]).default("false").transform((value) => value === "true"),
+  WORKER_IPO_GMP_AI_ENABLED: z.enum(["true", "false"]).default("false").transform((value) => value === "true"),
+  IPO_GURU_API_KEY: z.string().max(512).default(""),
 });
 
 export type Env = z.infer<typeof envSchema>;
