@@ -4,7 +4,7 @@ const nextConfig: NextConfig = {
   output: "standalone",
   turbopack: {
     rules: {
-      "*.css": { loaders: ["@tailwindcss/turbopack"], as: "*.css" },
+      "globals.css": { loaders: ["@tailwindcss/turbopack"], as: "*.css" },
     },
   },
 };
