@@ -1,10 +1,13 @@
+import { notFound } from "next/navigation";
 import { Pagination, pageNumber } from "@/components/dashboard/pagination";
 import Link from "next/link";
 import { getDatabase } from "@/lib/db";
 import { getFeedbackOverview } from "@/lib/dashboard/feedback";
 import { loadRead } from "@/lib/dashboard/queries";
 import { Badge, Empty, Header, Metric, Note, Panel, time, Unavailable } from "@/components/dashboard/components";
+const FEEDBACK_ENABLED: boolean = false;
 export default async function Feedback({ searchParams }: { searchParams: Promise<{ page?: string }> }) {
+  if (!FEEDBACK_ENABLED) notFound();
   const page = pageNumber((await searchParams).page);
   const loaded = await loadRead(() => getFeedbackOverview(getDatabase(), page));
   return <><Header title="Feedback" description="Review which research versions and reports you found useful." />
