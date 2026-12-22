@@ -6,7 +6,7 @@ export type AllowancePurpose = z.infer<typeof allowancePurposeSchema>;
 export const allowanceLimitsSchema = z.object({
   assessments: z.number().int().min(0).max(10000), attempts: z.number().int().min(0).max(20000),
   ipoAssessments: z.number().int().min(0).max(10000).default(5),
-  ipoAttempts: z.number().int().min(0).max(20000).default(10),
+  ipoAttempts: z.number().int().min(0).max(20000).default(30),
 }).strict();
 export type AllowanceLimits = z.output<typeof allowanceLimitsSchema>;
 export type AllowanceLimitsInput = z.input<typeof allowanceLimitsSchema>;
@@ -18,7 +18,7 @@ export function configuredAllowance(): AllowanceLimits {
     assessments: Number(process.env.AI_DAILY_ASSESSMENT_LIMIT ?? 10),
     attempts: Number(process.env.AI_DAILY_ATTEMPT_LIMIT ?? 20),
     ipoAssessments: Number(process.env.AI_DAILY_IPO_ASSESSMENT_LIMIT ?? 5),
-    ipoAttempts: Number(process.env.AI_DAILY_IPO_ATTEMPT_LIMIT ?? 10),
+    ipoAttempts: Number(process.env.AI_DAILY_IPO_ATTEMPT_LIMIT ?? 30),
   });
 }
 function purposeLimits(limits: AllowanceLimits, purpose: AllowancePurpose) {
