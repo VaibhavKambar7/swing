@@ -617,3 +617,388 @@ html[data-theme="dark"] .page {
     flex-basis: 100%;
   }
 }
+
+.sourceStrip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  padding: 8px 12px;
+  border: 1px solid var(--ipo-line);
+  border-radius: 10px;
+  background: var(--ipo-card-soft);
+  margin-bottom: 12px;
+}
+
+.sourceStrip .sourceBadge {
+  margin-bottom: 0;
+}
+
+.sourceInlineText,
+.sourceInlineError {
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--ipo-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.sourceInlineError {
+  color: var(--ipo-amber);
+  font-weight: 600;
+}
+
+.sourceAttribution {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--ipo-muted);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.sourceAttribution:hover {
+  color: var(--ipo-green);
+}
+
+.scanList {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 12px;
+}
+
+.scanCard {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  padding: 14px;
+  border: 1px solid var(--ipo-line);
+  border-radius: 12px;
+  background: var(--ipo-card);
+  box-shadow: var(--ipo-shadow);
+}
+
+.scanCard:hover {
+  border-color: var(--ipo-line-strong);
+}
+
+.scanTop {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.scanMeta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.scanMeta .tag {
+  margin-bottom: 0;
+}
+
+.closingToday {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 8px;
+  border-radius: 5px;
+  border: 1px solid var(--ipo-red-line);
+  background: var(--ipo-red-soft);
+  color: var(--ipo-red);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.scanName {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  line-height: 1.3;
+  color: var(--ipo-ink);
+}
+
+.scanName a {
+  color: inherit;
+  text-decoration: none;
+}
+
+.scanName a:hover {
+  color: var(--ipo-green);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.scanFacts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 12px;
+  margin: 0;
+  padding: 10px 0;
+  border-top: 1px solid var(--ipo-line);
+  border-bottom: 1px solid var(--ipo-line);
+}
+
+.scanFacts div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.scanDateFact {
+  grid-column: 1 / -1;
+}
+
+.scanFacts dt {
+  margin: 0;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ipo-muted);
+}
+
+.scanFacts dd {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.45;
+  color: var(--ipo-ink);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.scanSummary {
+  flex: 1;
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--ipo-muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.scanFooter {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.viewResearch {
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--ipo-green);
+  text-decoration: none;
+}
+
+.viewResearch:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.detailTop {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.detailTop .sourceStrip {
+  margin-bottom: 0;
+}
+
+.backLink {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ipo-muted);
+}
+
+.backLink:hover {
+  color: var(--ipo-green);
+}
+
+.detailHero {
+  margin-bottom: 12px;
+  padding: clamp(14px, 2vw, 18px);
+  border: 1px solid var(--ipo-line);
+  border-radius: 12px;
+  background: var(--ipo-card);
+  box-shadow: var(--ipo-shadow);
+}
+
+.detailHero .cardTop {
+  margin-bottom: 12px;
+}
+
+.detailFacts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin: 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--ipo-line);
+}
+
+.detailFacts div,
+.offerGrid div,
+.techList div {
+  min-width: 0;
+}
+
+.detailFacts div,
+.offerGrid div {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.detailFacts dt,
+.offerGrid dt,
+.techList dt {
+  margin: 0;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--ipo-muted);
+}
+
+.detailFacts dd,
+.offerGrid dd,
+.techList dd {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--ipo-ink);
+  overflow-wrap: anywhere;
+}
+
+.detailFacts dd {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.detailSection {
+  margin-bottom: 12px;
+  padding: clamp(14px, 2vw, 18px);
+  border: 1px solid var(--ipo-line);
+  border-radius: 12px;
+  background: var(--ipo-card);
+  box-shadow: var(--ipo-shadow);
+}
+
+.detailHeading {
+  margin: 0 0 8px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ipo-muted);
+}
+
+.offerGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 12px 16px;
+  margin: 0;
+}
+
+.docRow {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px 12px;
+  padding: 0;
+}
+
+.docLinks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 8px 0 0;
+}
+
+.techDetails {
+  border: 1px dashed var(--ipo-line-strong);
+  border-radius: 10px;
+  background: var(--ipo-card-soft);
+  overflow: hidden;
+}
+
+.techSummary {
+  padding: 12px 14px;
+  cursor: pointer;
+  font-size: 11px;
+  font-weight: 650;
+  color: var(--ipo-muted);
+  list-style: none;
+}
+
+.techSummary::-webkit-details-marker {
+  display: none;
+}
+
+.techSummary::after {
+  content: "+";
+  float: right;
+  color: var(--ipo-green);
+}
+
+.techDetails[open] .techSummary::after {
+  content: "–";
+}
+
+.techBody {
+  padding: 0 14px 14px;
+  border-top: 1px solid var(--ipo-line);
+}
+
+.techList {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding-top: 10px;
+}
+
+.techList div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 14px;
+}
+
+.techList dd {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 760px) {
+  .scanList {
+    grid-template-columns: 1fr;
+  }
+
+  .detailFacts {
+    grid-template-columns: 1fr;
+  }
+
+  .sourceAttribution {
+    margin-left: 0;
+  }
+
+  .techList div {
+    flex-direction: column;
+  }
+
+  .techList dd {
+    text-align: left;
+  }
+}

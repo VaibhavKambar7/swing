@@ -4,7 +4,7 @@ import { getDatabase } from "@/lib/db";
 import { getFrontendAlerts, alertFiltersSchema, type FrontendAlert } from "@/lib/dashboard/alerts";
 import { priorityReason } from "@/lib/dashboard/alert-priority";
 import { loadRead } from "@/lib/dashboard/queries";
-import { Badge, Empty, Header, Note, time, Unavailable } from "@/components/dashboard/components";
+import { Badge, Empty, Header, time, Unavailable } from "@/components/dashboard/components";
 import { ClickableRow } from "@/components/dashboard/clickable-row";
 import styles from "./alerts.module.css";
 
@@ -79,6 +79,6 @@ export default async function Alerts({ searchParams }: { searchParams: Promise<R
     <Header title="Alerts" description="Research and reports selected by your saved preferences." />
     <form className={styles.filters} method="GET" action="/alerts"><label>Review state<select name="read" defaultValue={filters.read}><option value="all">All alerts</option><option value="unread">Unread</option><option value="read">Read</option></select></label><button className="button primary" type="submit">Apply</button><Link className={styles.preferencesLink} href="/settings">Alert preferences ↗</Link></form>
     {content}
-    <Note>Alerts appear from stored records when you load or refresh. Preferences affect this feed; they do not delete source records or stop background research. Email and Telegram are not used. Top priority is limited to recent official filings with documented contract or operating-result evidence; every other alert remains available in the paginated regular list.</Note>
+    {/* Legacy alert feed note retained reversibly: <Note>Alerts appear from stored records when you load or refresh. Preferences affect this feed; they do not delete source records or stop background research. Email and Telegram are not used. Top priority is limited to recent official filings with documented contract or operating-result evidence; every other alert remains available in the paginated regular list.</Note> */}
   </div>;
 }
