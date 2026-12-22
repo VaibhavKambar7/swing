@@ -21,6 +21,8 @@ const envSchema = z.object({
   WORKER_SCHEDULER_AI_ENABLED: z.enum(["true", "false"]).default("false").transform((value) => value === "true"),
   AI_DAILY_ASSESSMENT_LIMIT: z.coerce.number().int().min(0).max(10000).default(10),
   AI_DAILY_ATTEMPT_LIMIT: z.coerce.number().int().min(0).max(20000).default(20),
+  AI_DAILY_IPO_ASSESSMENT_LIMIT: z.coerce.number().int().min(0).max(10000).default(5),
+  AI_DAILY_IPO_ATTEMPT_LIMIT: z.coerce.number().int().min(0).max(20000).default(10),
   WORKER_SCHEDULER_AI_LIMIT: z.coerce.number().int().min(1).max(20).default(1),
   WORKER_MORNING_BRIEFING_ENABLED: z.enum(["true", "false"]).default("false").transform((value) => value === "true"),
   WORKER_CLOSING_BRIEFING_ENABLED: z.enum(["true", "false"]).default("false").transform((value) => value === "true"),

@@ -1,5 +1,5 @@
 import type { PrismaClient } from "../../generated/prisma/client";
-import { ResearchAllowanceError, withDailyAllowance } from "./allowance";
+import { ResearchAllowanceError, withDailyAllowance, type AllowancePurpose } from "./allowance";
 import { createGroqProvider } from "./groq";
 import { createGeminiProvider } from "./gemini";
 import { ResearchError, type ResearchProvider } from "./schema";
@@ -41,6 +41,9 @@ export function createResearchProvider(env: Record<string, string | undefined> =
 
 // Application entry points use this factory so each actual primary/fallback
 // request reserves separately. The unbudgeted factory is for adapter tests.
-export function createBudgetedResearchProvider(db: PrismaClient, env: Record<string, string | undefined> = process.env, fetcher: typeof fetch = fetch): ResearchProvider {
-  return createResearchProvider(env, fetcher, (provider) => withDailyAllowance(db, provider));
+export function createBudgetedResearchProvider(db: PrismaClient, env: Record<string, string | undefined> = process.env, fetcher: typeof fetch = fetch, purpose: AllowancePurpose = "research"): ResearchProvider {
+  return createResearchProvider(env, fetcher, (provider) => withDailyAllowance(db, provider, undefined, purpose));
+}
+export function createIpoBudgetedResearchProvider(db: PrismaClient, env: Record<string, string | undefined> = process.env, fetcher: typeof fetch = fetch): ResearchProvider {
+  return createBudgetedResearchProvider(db, env, fetcher, "ipo");
 }

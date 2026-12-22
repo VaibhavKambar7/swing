@@ -648,6 +648,7 @@ model ResearchAllowanceUse {
   day         DateTime @db.Date
   provider    String
   model       String
+  purpose     String @default("research")
   status      String @default("pending")
   errorCode   String? @map("error_code")
   startedAt   DateTime @default(now()) @map("started_at") @db.Timestamptz(6)

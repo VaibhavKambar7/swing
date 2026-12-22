@@ -6,7 +6,7 @@ import { AnnouncementFeedError } from "../announcements/rss";
 import { matchStoredAnnouncements } from "../announcements/match";
 import { filterStoredAnnouncements } from "../announcements/filter";
 import { analyzeStoredAnnouncements } from "../research/analyze";
-import { createBudgetedResearchProvider } from "../research/provider";
+import { createBudgetedResearchProvider, createIpoBudgetedResearchProvider } from "../research/provider";
 import { ResearchError } from "../research/schema";
 import { enqueueJob, JobError } from "./queue";
 import type { JobHandler, JobHandlers } from "./runner";
@@ -40,6 +40,10 @@ const briefingPayload = z.object({ sessionDate: z.string().date() }).strict();
 const ipoSourcePayload = z.object({ analyze: z.boolean().default(false) }).strict();
 const ipoDocumentPayload = z.object({ documentId: z.string().uuid(), analyze: z.boolean().default(false) }).strict();
 const ipoAnalyzePayload = z.object({ documentId: z.string().uuid() }).strict();
+function nextIstDayStart(at: Date) {
+  const [year, month, day] = marketDate(at).split("-").map(Number);
+  return new Date(Date.UTC(year, month - 1, day + 1) - 5.5 * 3600000 + 60000);
+}
 const aiConfigurationErrors = ["missing_gemini_api_key", "invalid_gemini_model", "missing_groq_api_key", "invalid_groq_model", "invalid_research_provider", "invalid_fallback_provider"];
 
 export function validateJobPayload(kind: string, payload: unknown) {
@@ -190,12 +194,25 @@ export function createJobHandlers(db: PrismaClient, stages: PipelineStages = cre
       if (!payload.success) throw new JobError("INVALID_JOB_PAYLOAD", true);
       signal.throwIfAborted();
       let provider;
-      try { provider = createBudgetedResearchProvider(db); }
+      try { provider = createIpoBudgetedResearchProvider(db); }
       catch { throw new JobError("AI_CONFIGURATION_REQUIRED", true); }
       try {
         await analyzeIpoDocument(db, payload.data.documentId, provider, signal);
       } catch (error) {
-        if (error instanceof ResearchAllowanceError) return;
+        if (error instanceof ResearchAllowanceError) {
+          const document = await db.ipoDocument.findUnique({ where: { id: payload.data.documentId }, select: { contentVersion: true } });
+          if (document?.contentVersion) {
+            const runAfter = nextIstDayStart(new Date());
+            await db.job.createMany({ data: [{
+              kind: "ipo.analyze",
+              dedupeKey: `ipo:analyze:deferred:${payload.data.documentId}:${document.contentVersion}:${marketDate(runAfter)}`,
+              payload: { documentId: payload.data.documentId },
+              maxAttempts: 3,
+              runAfter,
+            }], skipDuplicates: true });
+          }
+          return;
+        }
         if (error instanceof ResearchError && aiConfigurationErrors.includes(error.code)) throw new JobError("AI_CONFIGURATION_REQUIRED", true);
         if (error instanceof ResearchError) throw new JobError(error.code === "invalid_research_output" ? "IPO_ANALYSIS_INVALID_OUTPUT" : "IPO_ANALYSIS_FAILED");
         throw error;
