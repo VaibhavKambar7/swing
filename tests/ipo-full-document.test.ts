@@ -839,6 +839,64 @@ describe("IPO legacy retention, new documents, SME exclusion and source refresh"
     expect((await db.ipoDocument.findUniqueOrThrow({ where: { id: document.id } })).analysisErrorCode).toBe("GEMINI_REQUEST_TOO_LARGE");
   });
 
+  it("preserves the sanitized provider HTTP status in job and allowance failure codes", async () => {
+    const issue = await createIssue();
+    const { document } = await createDocument(issue.id, { pageCount: 2 });
+    const saved = {
+      fetch: globalThis.fetch,
+      geminiKey: process.env.GEMINI_API_KEY,
+      geminiModel: process.env.GEMINI_MODEL,
+      provider: process.env.RESEARCH_PROVIDER,
+      fallback: process.env.RESEARCH_FALLBACK_PROVIDER,
+      assessmentLimit: process.env.AI_DAILY_IPO_ASSESSMENT_LIMIT,
+      attemptLimit: process.env.AI_DAILY_IPO_ATTEMPT_LIMIT,
+    };
+    process.env.GEMINI_API_KEY = "synthetic-secret";
+    process.env.GEMINI_MODEL = "gemini-test-model";
+    process.env.RESEARCH_PROVIDER = "gemini";
+    process.env.RESEARCH_FALLBACK_PROVIDER = "none";
+    process.env.AI_DAILY_IPO_ASSESSMENT_LIMIT = "5";
+    process.env.AI_DAILY_IPO_ATTEMPT_LIMIT = "5";
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response("provider error detail", { status: 429 }));
+    vi.stubGlobal("fetch", fetcher);
+    try {
+      const job = await enqueueJob(db, {
+        kind: "ipo.analyze",
+        dedupeKey: "test:provider-http-status",
+        payload: { documentId: document.id },
+        maxAttempts: 3,
+      });
+      expect(await runJobOnce(db, "status-worker", createJobHandlers(db))).toMatchObject({
+        status: "retry",
+        jobId: job.id,
+        errorCode: "IPO_ANALYSIS_HTTP_429",
+      });
+      expect(await db.job.findUniqueOrThrow({ where: { id: job.id } })).toMatchObject({
+        status: "retry",
+        lastErrorCode: "IPO_ANALYSIS_HTTP_429",
+      });
+      expect(await db.researchAllowanceUse.findFirstOrThrow({ where: { purpose: "ipo" } })).toMatchObject({
+        provider: "gemini",
+        model: "gemini-test-model",
+        status: "failed",
+        errorCode: "provider_http_error_429",
+      });
+      expect(await db.ipoAnalysis.count()).toBe(0);
+    } finally {
+      vi.stubGlobal("fetch", saved.fetch);
+      const restore = (key: string, value: string | undefined) => {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      };
+      restore("GEMINI_API_KEY", saved.geminiKey);
+      restore("GEMINI_MODEL", saved.geminiModel);
+      restore("RESEARCH_PROVIDER", saved.provider);
+      restore("RESEARCH_FALLBACK_PROVIDER", saved.fallback);
+      restore("AI_DAILY_IPO_ASSESSMENT_LIMIT", saved.assessmentLimit);
+      restore("AI_DAILY_IPO_ATTEMPT_LIMIT", saved.attemptLimit);
+    }
+  });
+
   it("rejects noncanonical page citation IDs", () => {
     const schema = ipoFullDocumentSchemaFor(3);
     const canonical = fullAssessment(3);

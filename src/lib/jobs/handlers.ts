@@ -329,7 +329,14 @@ export function createJobHandlers(db: PrismaClient, stages: PipelineStages = cre
           return;
         }
         if (error instanceof ResearchError && (aiConfigurationErrors.includes(error.code) || error.code === "ipo_budget_required")) throw new JobError("AI_CONFIGURATION_REQUIRED", true);
-        if (error instanceof ResearchError) throw new JobError(error.code === "invalid_research_output" ? "IPO_ANALYSIS_INVALID_OUTPUT" : "IPO_ANALYSIS_FAILED");
+        if (error instanceof ResearchError) {
+          if (error.code === "invalid_research_output") throw new JobError("IPO_ANALYSIS_INVALID_OUTPUT");
+          if (error.code === "provider_http_error" && Number.isInteger(error.httpStatus) && error.httpStatus! >= 400 && error.httpStatus! <= 599) {
+            throw new JobError(`IPO_ANALYSIS_HTTP_${error.httpStatus}`);
+          }
+          if (error.code === "provider_network_error") throw new JobError("IPO_ANALYSIS_PROVIDER_NETWORK");
+          throw new JobError("IPO_ANALYSIS_FAILED");
+        }
         throw error;
       }
       signal.throwIfAborted();

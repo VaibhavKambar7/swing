@@ -70,7 +70,11 @@ export function withDailyAllowance(db: PrismaClient, provider: ResearchProvider,
     let result;
     try { result = await call(input, signal); }
     catch (error) {
-      const errorCode = signal?.aborted ? "request_cancelled" : error instanceof ResearchError ? error.code : "provider_request_failed";
+      const errorCode = signal?.aborted
+        ? "request_cancelled"
+        : error instanceof ResearchError
+          ? error.httpStatus === undefined ? error.code : `${error.code}_${error.httpStatus}`
+          : "provider_request_failed";
       await db.researchAllowanceUse.update({ where: { id: reservation.id }, data: { status: "failed", completedAt: new Date(), errorCode } });
       throw error;
     }
