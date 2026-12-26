@@ -1,3 +1,10 @@
+.ipoWorkspace {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-height: calc(100dvh - 96px);
+}
+
 .page {
   --ipo-paper: #f6f1e6;
   --ipo-card: #fffdf8;
@@ -17,6 +24,11 @@
   --ipo-red-soft: #f9e7e1;
   --ipo-red-line: #e8c3b8;
   --ipo-shadow: 0 1px 2px rgba(35, 47, 38, 0.05), 0 12px 30px rgba(35, 47, 38, 0.05);
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-width: 0;
   background: var(--ipo-paper);
   border: 1px solid var(--ipo-line);
   border-radius: 12px;
@@ -132,7 +144,96 @@ html[data-theme="dark"] .page {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  margin-bottom: 20px;
+  margin-bottom: 14px;
+}
+
+.closesTodayLink {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--ipo-red-line);
+  border-radius: 999px;
+  background: var(--ipo-red-soft);
+  color: var(--ipo-red);
+  font-size: 11px;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.closesTodayLink:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.closesTodayCount {
+  display: inline-flex;
+  min-width: 20px;
+  justify-content: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--ipo-red-line);
+  background: var(--ipo-card);
+  color: var(--ipo-red);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+.ipoMain {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-width: 0;
+}
+
+.boardSection {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  scroll-margin-top: 16px;
+}
+
+.sectionHead {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.sectionTitle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: var(--ipo-ink);
+}
+
+.emptyCompact {
+  margin: 0;
+  padding: 10px 14px;
+  border: 1px dashed var(--ipo-line-strong);
+  border-radius: 9px;
+  background: var(--ipo-card-soft);
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--ipo-muted);
+}
+
+.pageFooters {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: auto;
+  padding-top: 16px;
+}
+
+.pageFooters .gmpStrip,
+.pageFooters .sourceStrip {
+  margin-bottom: 0;
 }
 
 .tabs {
@@ -589,6 +690,10 @@ html[data-theme="dark"] .page {
 }
 
 @media (max-width: 760px) {
+  .ipoWorkspace {
+    min-height: calc(100dvh - 76px);
+  }
+
   .page {
     border-radius: 10px;
     padding: 12px;
@@ -670,6 +775,7 @@ html[data-theme="dark"] .page {
   flex-direction: column;
   gap: 10px;
   min-width: 0;
+  scroll-margin-top: 16px;
   padding: 14px;
   border: 1px solid var(--ipo-line);
   border-radius: 12px;
@@ -713,6 +819,19 @@ html[data-theme="dark"] .page {
   letter-spacing: 0.02em;
 }
 
+.opensBadge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 8px;
+  border-radius: 5px;
+  border: 1px solid var(--ipo-green-line);
+  background: var(--ipo-green-soft);
+  color: var(--ipo-green);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
 .scanName {
   margin: 0;
   font-size: 16px;
@@ -735,8 +854,8 @@ html[data-theme="dark"] .page {
 
 .scanFacts {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px 12px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px 10px;
   margin: 0;
   padding: 10px 0;
   border-top: 1px solid var(--ipo-line);
@@ -845,6 +964,10 @@ html[data-theme="dark"] .page {
   margin: 0;
   padding-top: 12px;
   border-top: 1px solid var(--ipo-line);
+}
+
+.detailFacts > div:first-child {
+  grid-column: 1 / -1;
 }
 
 .detailFacts div,
@@ -986,6 +1109,10 @@ html[data-theme="dark"] .page {
     grid-template-columns: 1fr;
   }
 
+  .scanFacts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
   .detailFacts {
     grid-template-columns: 1fr;
   }
@@ -1014,6 +1141,14 @@ html[data-theme="dark"] .page {
   border: 1px dashed var(--ipo-line-strong);
   border-radius: 10px;
   background: var(--ipo-card-soft);
+}
+
+.gmpStripLabel {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ipo-muted);
 }
 
 .gmpBadge {

@@ -16,6 +16,7 @@ import {
   formatIsoDate,
   formatMinimumInvestment,
   formatShares,
+  ipoResearchPaused,
   IpoSourceStrip,
   officialLinks,
   priorityClass,
@@ -34,12 +35,8 @@ export default async function IpoDetail({
 }) {
   const { id } = await params;
   const query = await searchParams;
-  const rawScope = typeof query.scope === "string" ? query.scope : null;
-  const scope = rawScope === "open" || rawScope === "upcoming" ? rawScope : null;
   const rawBoard = typeof query.board === "string" ? query.board : null;
   const board = rawBoard === "mainboard" || rawBoard === "sme" ? rawBoard : null;
-  const backParams = [board ? `board=${board}` : null, scope ? `scope=${scope}` : null].filter(Boolean);
-  const backHref = backParams.length ? `/ipos?${backParams.join("&")}` : "/ipos";
   if (!ipoIdSchema.safeParse(id).success) notFound();
 
   const loaded = await loadRead(() => getIpoIssueDetail(getDatabase(), id));
@@ -54,6 +51,9 @@ export default async function IpoDetail({
   if (!loaded.data) notFound();
 
   const { issue, source } = loaded.data;
+  const researchPaused = ipoResearchPaused();
+  const backAnchor = issue.status === "open" ? "#open" : issue.status === "upcoming" ? "#upcoming" : "";
+  const backHref = `/ipos${board ? `?board=${board}` : ""}${backAnchor}`;
   const gmpData = issue.board === "Mainboard"
     ? await loadRead(async () => {
       const [history, status] = await Promise.all([
@@ -77,7 +77,7 @@ export default async function IpoDetail({
     ...(issue.issuePrice ? [{ label: "Final issue price", value: issue.issuePrice.text }] : []),
     ...(issue.faceValue !== null ? [{ label: "Face value", value: `₹${issue.faceValue.toLocaleString("en-IN")}` }] : []),
     { label: "Lot size", value: formatCount(issue.lotSize, " shares") },
-    { label: "Minimum investment", value: formatMinimumInvestment(issue.minInvestment) },
+    { label: "Min. investment (as stated)", value: formatMinimumInvestment(issue.minInvestment) },
     { label: "Issue size", value: formatShares(issue.sharesOffered) },
     { label: "Bidding opens (IST)", value: formatIsoDate(issue.dates.open) },
     { label: "Bidding closes (IST)", value: formatIsoDate(issue.dates.close) },
@@ -108,8 +108,11 @@ export default async function IpoDetail({
                 SME · Info only
               </span>
             ) : (
-              <span className={`${styles.priority} ${priorityClass(analysis?.reviewPriority)}`} aria-label="Review priority">
-                {analysis ? analysis.priorityLabel : "Pending"}
+              <span
+                className={`${styles.priority} ${analysis ? priorityClass(analysis.reviewPriority) : researchPaused ? styles.priorityLow : styles.priorityPending}`}
+                aria-label={analysis ? "Review priority" : "Research status"}
+              >
+                {analysis ? analysis.priorityLabel : researchPaused ? "Research paused" : "Pending"}
               </span>
             )}
           </div>
@@ -124,7 +127,11 @@ export default async function IpoDetail({
               <dd>{issue.priceBand?.text ?? "Not stated"}</dd>
             </div>
             <div>
-              <dt>Minimum investment</dt>
+              <dt>Lot size</dt>
+              <dd>{formatCount(issue.lotSize, " shares")}</dd>
+            </div>
+            <div>
+              <dt>Min. investment (as stated)</dt>
               <dd>{formatMinimumInvestment(issue.minInvestment)}</dd>
             </div>
           </dl>
@@ -221,6 +228,14 @@ export default async function IpoDetail({
                 {" "}{analysis.coverageLabel}. Review priorities are research leads, not investment advice. Verify the original document before acting.
               </p>
             </>
+          ) : researchPaused ? (
+            <div className={styles.pendingBox}>
+              <span className={styles.pendingLabel}>Research paused</span>
+              <span>Background research is paused on this server; no review is stored for this issue yet.</span>
+              {(document?.reviewErrorCode ?? document?.errorCode) && (
+                <code className={styles.pendingCode}>{document.reviewErrorCode ?? document.errorCode}</code>
+              )}
+            </div>
           ) : (
             <div className={styles.pendingBox}>
               <span className={styles.pendingLabel}>Pending</span>

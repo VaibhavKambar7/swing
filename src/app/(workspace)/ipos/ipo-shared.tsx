@@ -1,6 +1,31 @@
 import { time } from "@/components/dashboard/components";
+import { getEnv } from "@/lib/config/env";
 import type { IpoCitation, IpoDocumentView, IpoSectionView, IpoSourceView } from "@/lib/ipo/queries";
 import styles from "./ipos.module.css";
+
+export function ipoResearchPaused(): boolean {
+  try {
+    return !getEnv().WORKER_IPO_AI_ENABLED;
+  } catch {
+    return true;
+  }
+}
+
+export function calendarDaysBetween(fromDate: string, toDate: string): number | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(fromDate) || !/^\d{4}-\d{2}-\d{2}$/.test(toDate)) return null;
+  const from = Date.parse(`${fromDate}T00:00:00.000Z`);
+  const to = Date.parse(`${toDate}T00:00:00.000Z`);
+  if (!Number.isFinite(from) || !Number.isFinite(to)) return null;
+  return Math.round((to - from) / 86_400_000);
+}
+
+export function opensInLabel(openDate: string, today: string): string | null {
+  const days = calendarDaysBetween(today, openDate);
+  if (days === null || days < 0) return null;
+  if (days === 0) return "Opens today";
+  if (days === 1) return "Opens tomorrow";
+  return `Opens in ${days} days`;
+}
 
 export function formatIsoDate(value: string | null | undefined): string {
   if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return "Not stated";
