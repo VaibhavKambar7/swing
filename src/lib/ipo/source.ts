@@ -14,6 +14,7 @@ import {
 import { deriveIpoStatus } from "./status";
 import { IPO_FULL_DOCUMENT_PROMPT_VERSION, isIpoResearchEnabled } from "./schema";
 import { ipoAnalysisBlockVersion, ipoAnalyzeJobDedupeKey } from "./research";
+import { observationFromNormalized, reconcileSourceObservations } from "./reconcile";
 
 export const IPO_MAX_JOBS_PER_REFRESH = 12;
 const IPO_SOURCE_MAX_BYTES = 3 * 1024 * 1024;
@@ -31,10 +32,6 @@ export class IpoSourceError extends Error {
 
 function safeCode(value: string): string {
   return /^[A-Z][A-Z0-9_]{0,99}$/.test(value) ? value : "SOURCE_ERROR";
-}
-
-function jsonOrDbNull(value: unknown) {
-  return value === null || value === undefined ? Prisma.DbNull : value as Prisma.InputJsonValue;
 }
 
 export type FetchedIpoSource = {
@@ -158,40 +155,15 @@ export async function refreshIpoSource(
         jobs.push({ ...job, createdAt: at, updatedAt: at });
       };
 
+      const reconciled = await reconcileSourceObservations(tx, {
+        source: IPO_SOURCE_ID,
+        observations: active.map((issue) => observationFromNormalized(IPO_SOURCE_ID, issue)),
+        at,
+      });
+      const storedBySourceId = new Map(reconciled.results.map((result) => [result.sourceId, result.issue]));
       for (const issue of active) {
-        const common = {
-          name: issue.name,
-          brand: issue.brand,
-          board: issue.board,
-          exchanges: issue.exchanges as Prisma.InputJsonValue,
-          symbolNse: issue.symbolNse,
-          symbolBse: issue.symbolBse,
-          isin: issue.isin,
-          faceValue: issue.faceValue,
-          priceBand: jsonOrDbNull(issue.priceBand),
-          issuePrice: jsonOrDbNull(issue.issuePrice),
-          lotSize: issue.lotSize,
-          minInvestment: issue.minInvestment,
-          sharesOffered: issue.sharesOffered === null ? null : BigInt(issue.sharesOffered),
-          dates: issue.dates as Prisma.InputJsonValue,
-          openDate: issue.openDate,
-          closeDate: issue.closeDate,
-          allotmentDate: issue.allotmentDate,
-          listingDate: issue.listingDate,
-          sourceStatus: issue.sourceStatus,
-          industry: issue.industry,
-          about: issue.about,
-          rhpUrl: issue.rhpUrl,
-          drhpUrl: issue.drhpUrl,
-          trackerUrl: issue.trackerUrl,
-          lastSeenAt: at,
-          updatedAt: at,
-        };
-        const storedIssue = await tx.ipoIssue.upsert({
-          where: { sourceId: issue.sourceId },
-          create: { sourceId: issue.sourceId, ...common, firstSeenAt: at, createdAt: at },
-          update: common,
-        });
+        const storedIssue = storedBySourceId.get(issue.sourceId);
+        if (!storedIssue) continue;
 
         if (!isIpoResearchEnabled(issue.board)) continue;
 

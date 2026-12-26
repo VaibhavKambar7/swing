@@ -28,11 +28,13 @@ import { fetchAndExtractIssueDocument, IpoDocumentError, ipoDocumentFetchDedupeK
 import { analyzeIpoDocument, hasCompletedIpoFullAnalysis, isIpoAnalysisBlocked, ipoAnalyzeJobDedupeKey } from "../ipo/research";
 import { isIpoResearchEnabled } from "../ipo/schema";
 import { IpoSourceError, refreshIpoSource } from "../ipo/source";
+import { IpoGuruCalendarError, refreshIpoGuruCalendar } from "../ipo/ipoguru-calendar";
 import { IPO_GMP_MAX_ATTEMPTS, IPO_GMP_MAX_SCOPE_REARMS, IPO_GMP_SCOPE_REARM_MS, IPO_GMP_SOURCE, IpoGmpError, refreshIpoGmp } from "../ipo/gmp";
 import { buildIpoGmpCommentaryInput, generateIpoGmpCommentary, ipoGmpCommentaryJobKey } from "../ipo/gmp-commentary";
 import { marketDate } from "../market/calendar";
+import { refreshIpoReminders } from "../ipo/reminders";
 
-export const JOB_KINDS = ["news.pipeline", "announcements.research-item", "sources.collect", "research.followups", "prices.collect", "database.check", "announcements.fetch", "announcements.match", "announcements.filter", "announcements.analyze", "announcements.pipeline", "movements.research", "briefings.morning", "briefings.closing", "briefings.reassess", "ipo.source.refresh", "ipo.document.fetch", "ipo.analyze", "ipo.gmp.refresh", "ipo.gmp.fetch", "ipo.gmp.commentary"] as const;
+export const JOB_KINDS = ["news.pipeline", "announcements.research-item", "sources.collect", "research.followups", "prices.collect", "database.check", "announcements.fetch", "announcements.match", "announcements.filter", "announcements.analyze", "announcements.pipeline", "movements.research", "briefings.morning", "briefings.closing", "briefings.reassess", "ipo.source.refresh", "ipo.ipoguru.refresh", "ipo.reminders.refresh", "ipo.document.fetch", "ipo.analyze", "ipo.gmp.refresh", "ipo.gmp.fetch", "ipo.gmp.commentary"] as const;
 const itemResearchPayload = z.object({ feedItemId: z.string().uuid() }).strict();
 const sourcePayload = z.object({ sourceId: z.string().min(1).max(100) }).strict();
 const emptyPayload = z.object({}).strict();
@@ -41,6 +43,7 @@ const pipelinePayload = z.object({ analyze: z.boolean().default(false), analysis
 const movementPayload = z.object({ signalId: z.string().uuid(), analyze: z.boolean().default(false) }).strict();
 const briefingPayload = z.object({ sessionDate: z.string().date() }).strict();
 const ipoSourcePayload = z.object({ analyze: z.boolean().default(false) }).strict();
+const ipoGuruCalendarPayload = z.object({ day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) }).strict();
 const ipoDocumentPayload = z.object({ documentId: z.string().uuid(), analyze: z.boolean().default(false) }).strict();
 const ipoAnalyzePayload = z.object({ documentId: z.string().uuid() }).strict();
 const ipoGmpPayload = z.object({ day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), rearm: z.number().int().min(0).max(1).default(0) }).strict();
@@ -53,7 +56,7 @@ const aiConfigurationErrors = ["missing_gemini_api_key", "invalid_gemini_model",
 
 export function validateJobPayload(kind: string, payload: unknown) {
   if (!(JOB_KINDS as readonly string[]).includes(kind)) throw new JobError("UNSUPPORTED_JOB_KIND", true);
-  const result = (kind === "announcements.research-item" ? itemResearchPayload : kind === "sources.collect" ? sourcePayload : kind === "research.followups" ? followUpPayload : kind === "prices.collect" ? priceJobSchema : ["briefings.morning", "briefings.closing", "briefings.reassess"].includes(kind) ? briefingPayload : kind === "movements.research" ? movementPayload : ["announcements.pipeline", "news.pipeline"].includes(kind) ? pipelinePayload : kind === "announcements.analyze" ? analysisPayload : kind === "ipo.source.refresh" ? ipoSourcePayload : kind === "ipo.document.fetch" ? ipoDocumentPayload : kind === "ipo.analyze" ? ipoAnalyzePayload : ["ipo.gmp.refresh", "ipo.gmp.fetch"].includes(kind) ? ipoGmpPayload : kind === "ipo.gmp.commentary" ? ipoGmpCommentaryPayload : emptyPayload).safeParse(payload);
+  const result = (kind === "announcements.research-item" ? itemResearchPayload : kind === "sources.collect" ? sourcePayload : kind === "research.followups" ? followUpPayload : kind === "prices.collect" ? priceJobSchema : ["briefings.morning", "briefings.closing", "briefings.reassess"].includes(kind) ? briefingPayload : kind === "movements.research" ? movementPayload : ["announcements.pipeline", "news.pipeline"].includes(kind) ? pipelinePayload : kind === "announcements.analyze" ? analysisPayload : kind === "ipo.source.refresh" ? ipoSourcePayload : kind === "ipo.ipoguru.refresh" ? ipoGuruCalendarPayload : kind === "ipo.document.fetch" ? ipoDocumentPayload : kind === "ipo.analyze" ? ipoAnalyzePayload : ["ipo.gmp.refresh", "ipo.gmp.fetch"].includes(kind) ? ipoGmpPayload : kind === "ipo.gmp.commentary" ? ipoGmpCommentaryPayload : emptyPayload).safeParse(payload);
   if (!result.success) throw new JobError("INVALID_JOB_PAYLOAD", true);
   return result.data;
 }
@@ -229,6 +232,25 @@ export function createJobHandlers(db: PrismaClient, stages: PipelineStages = cre
         if (error instanceof IpoSourceError) throw new JobError(error.code, !error.retryable);
         throw error;
       }
+      signal.throwIfAborted();
+    },
+    "ipo.ipoguru.refresh": async (job, signal) => {
+      const payload = ipoGuruCalendarPayload.safeParse(job.payload);
+      if (!payload.success) throw new JobError("INVALID_JOB_PAYLOAD", true);
+      signal.throwIfAborted();
+      try {
+        await refreshIpoGuruCalendar(db, { day: payload.data.day, at: new Date(), apiKey: process.env.IPO_GURU_API_KEY, signal });
+      } catch (error) {
+        if (error instanceof IpoGuruCalendarError) throw new JobError(error.code, !error.retryable, error.retryAfterMs);
+        throw error;
+      }
+      signal.throwIfAborted();
+    },
+    "ipo.reminders.refresh": async (job, signal) => {
+      const payload = emptyPayload.safeParse(job.payload);
+      if (!payload.success) throw new JobError("INVALID_JOB_PAYLOAD", true);
+      signal.throwIfAborted();
+      await refreshIpoReminders(db, { at: new Date() });
       signal.throwIfAborted();
     },
     "ipo.document.fetch": async (job, signal) => {

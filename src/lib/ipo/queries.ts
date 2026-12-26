@@ -16,6 +16,16 @@ import {
   type IpoReviewPriority,
 } from "./schema";
 import { deriveIpoStatus, ipoSourceFreshness, type IpoLifecycleStatus } from "./status";
+import {
+  computeReconciliation,
+  IPO_GURU_CALENDAR_ATTRIBUTION_TEXT,
+  IPO_GURU_CALENDAR_ATTRIBUTION_URL,
+  IPO_GURU_CALENDAR_DOCS_URL,
+  IPO_GURU_CALENDAR_SOURCE_ID,
+  IPO_GURU_CALENDAR_SOURCE_LABEL,
+  IPO_GURU_CALENDAR_URL,
+  IPO_RAHUL_SOURCE_LABEL,
+} from "./reconcile";
 
 export const ipoFiltersSchema = z.object({
   scope: z.enum(["open", "upcoming"]).default("open"),
@@ -91,9 +101,16 @@ export type IpoDocumentView = {
   pdfByteSize: number | null;
 };
 
+export type IpoReconciliationStatus = "confirmed" | "single_source" | "conflict" | "missing";
+
 export type IpoIssueView = {
   id: string;
   sourceId: string;
+  provenance: string;
+  reconciliationStatus: IpoReconciliationStatus;
+  reconciliationReason: string | null;
+  missingSources: string[];
+  conflictFields: string[];
   name: string;
   brand: string | null;
   board: string;
@@ -122,6 +139,20 @@ export type IpoIssueView = {
   pendingReason: string | null;
 };
 
+export type IpoSourceStatusView = {
+  id: string;
+  label: string;
+  state: "fresh" | "stale" | "unavailable";
+  lastAttemptAt: Date | null;
+  lastSuccessAt: Date | null;
+  sourceUpdatedAt: Date | null;
+  lastErrorCode: string | null;
+  sourceUrl: string;
+  docsUrl: string;
+  attributionUrl: string | null;
+  attributionText: string | null;
+};
+
 export type IpoSourceView = {
   state: "fresh" | "stale" | "unavailable";
   lastAttemptAt: Date | null;
@@ -131,6 +162,7 @@ export type IpoSourceView = {
   sourceUrl: string;
   docsUrl: string;
   trackerUrl: string;
+  sources: IpoSourceStatusView[];
 };
 
 export type IpoTrackerData = {
@@ -141,6 +173,7 @@ export type IpoTrackerData = {
 };
 
 const ipoIssueInclude = {
+  sourceLinks: true,
   documents: {
     where: { isCurrent: true },
     orderBy: [{ updatedAt: "desc" as const }, { id: "desc" as const }],
@@ -494,9 +527,20 @@ function mapIpoIssue(issue: IpoIssueRow, at: Date): IpoIssueView {
       }
     }
   }
+  const sourceLinks = issue.sourceLinks ?? [];
+  const computed = sourceLinks.length ? computeReconciliation(sourceLinks) : null;
+  const reconciliationStatus = (issue.reconciliationStatus as IpoReconciliationStatus | undefined)
+    ?? computed?.status
+    ?? "single_source";
+  const reconciliationReason = issue.reconciliationReason ?? computed?.reason ?? null;
   return {
     id: issue.id,
     sourceId: issue.sourceId,
+    provenance: issue.provenance ?? IPO_SOURCE_ID,
+    reconciliationStatus,
+    reconciliationReason,
+    missingSources: computed?.missingSources ?? [],
+    conflictFields: computed?.conflictFields ?? [],
     name: issue.name,
     brand: issue.brand,
     board: issue.board,
@@ -526,13 +570,39 @@ function mapIpoIssue(issue: IpoIssueRow, at: Date): IpoIssueView {
   };
 }
 
+type IpoSnapshotRow = {
+  lastAttemptAt: Date | null;
+  lastSuccessAt: Date | null;
+  sourceUpdatedAt: Date | null;
+  lastErrorCode: string | null;
+};
+
+function mapSourceStatus(
+  id: string,
+  label: string,
+  snapshot: IpoSnapshotRow | null,
+  at: Date,
+  urls: { sourceUrl: string; docsUrl: string; attributionUrl: string | null; attributionText: string | null },
+): IpoSourceStatusView {
+  const freshness = ipoSourceFreshness(snapshot, at);
+  return {
+    id,
+    label,
+    state: freshness.state,
+    lastAttemptAt: snapshot?.lastAttemptAt ?? null,
+    lastSuccessAt: freshness.lastSuccessAt,
+    sourceUpdatedAt: freshness.sourceUpdatedAt,
+    lastErrorCode: safeErrorCode(snapshot?.lastErrorCode ?? null),
+    sourceUrl: urls.sourceUrl,
+    docsUrl: urls.docsUrl,
+    attributionUrl: urls.attributionUrl,
+    attributionText: urls.attributionText,
+  };
+}
+
 function mapIpoSource(
-  snapshot: {
-    lastAttemptAt: Date | null;
-    lastSuccessAt: Date | null;
-    sourceUpdatedAt: Date | null;
-    lastErrorCode: string | null;
-  } | null,
+  snapshot: IpoSnapshotRow | null,
+  guruSnapshot: IpoSnapshotRow | null,
   at: Date,
 ): IpoSourceView {
   const freshness = ipoSourceFreshness(snapshot, at);
@@ -545,6 +615,20 @@ function mapIpoSource(
     sourceUrl: IPO_SOURCE_URL,
     docsUrl: IPO_SOURCE_DOCS_URL,
     trackerUrl: IPO_TRACKER_URL,
+    sources: [
+      mapSourceStatus(IPO_SOURCE_ID, IPO_RAHUL_SOURCE_LABEL, snapshot, at, {
+        sourceUrl: IPO_SOURCE_URL,
+        docsUrl: IPO_SOURCE_DOCS_URL,
+        attributionUrl: null,
+        attributionText: null,
+      }),
+      mapSourceStatus(IPO_GURU_CALENDAR_SOURCE_ID, IPO_GURU_CALENDAR_SOURCE_LABEL, guruSnapshot, at, {
+        sourceUrl: IPO_GURU_CALENDAR_URL,
+        docsUrl: IPO_GURU_CALENDAR_DOCS_URL,
+        attributionUrl: IPO_GURU_CALENDAR_ATTRIBUTION_URL,
+        attributionText: IPO_GURU_CALENDAR_ATTRIBUTION_TEXT,
+      }),
+    ],
   };
 }
 
@@ -554,13 +638,17 @@ export async function getIpoTracker(
   at = new Date(),
 ): Promise<IpoTrackerData> {
   const filters = ipoFiltersSchema.parse(input);
-  const snapshot = await db.ipoSourceSnapshot.findUnique({ where: { source: IPO_SOURCE_ID } });
-  const issues = await db.ipoIssue.findMany({
-    orderBy: [{ openDate: "asc" }, { name: "asc" }],
-    include: ipoIssueInclude,
-  });
+  const [snapshot, guruSnapshot, issues] = await Promise.all([
+    db.ipoSourceSnapshot.findUnique({ where: { source: IPO_SOURCE_ID } }),
+    db.ipoSourceSnapshot.findUnique({ where: { source: IPO_GURU_CALENDAR_SOURCE_ID } }),
+    db.ipoIssue.findMany({
+      orderBy: [{ openDate: "asc" }, { name: "asc" }],
+      include: ipoIssueInclude,
+    }),
+  ]);
 
-  const mapped: IpoIssueView[] = issues.map((issue) => mapIpoIssue(issue, at));
+  const mapped: IpoIssueView[] = issues.map((issue) => mapIpoIssue(issue, at))
+    .filter((issue) => issue.reconciliationStatus !== "missing");
   const boardIssues = mapped.filter((issue) =>
     filters.board === "sme" ? issue.board === "SME" : issue.board === "Mainboard");
 
@@ -577,7 +665,7 @@ export async function getIpoTracker(
 
   return {
     filters,
-    source: mapIpoSource(snapshot, at),
+    source: mapIpoSource(snapshot, guruSnapshot, at),
     counts,
     items,
   };
@@ -589,13 +677,14 @@ export async function getIpoIssueDetail(
   at = new Date(),
 ): Promise<{ issue: IpoIssueView; source: IpoSourceView } | null> {
   if (!ipoIdSchema.safeParse(id).success) return null;
-  const [snapshot, issue] = await Promise.all([
+  const [snapshot, guruSnapshot, issue] = await Promise.all([
     db.ipoSourceSnapshot.findUnique({ where: { source: IPO_SOURCE_ID } }),
+    db.ipoSourceSnapshot.findUnique({ where: { source: IPO_GURU_CALENDAR_SOURCE_ID } }),
     db.ipoIssue.findUnique({ where: { id }, include: ipoIssueInclude }),
   ]);
   if (!issue) return null;
   return {
     issue: mapIpoIssue(issue, at),
-    source: mapIpoSource(snapshot, at),
+    source: mapIpoSource(snapshot, guruSnapshot, at),
   };
 }

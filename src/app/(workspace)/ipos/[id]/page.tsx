@@ -1,3 +1,4 @@
+import { Fragment } from "react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { getDatabase } from "@/lib/db";
@@ -16,14 +17,19 @@ import {
   formatIsoDate,
   formatMinimumInvestment,
   formatShares,
+  ipoGuruAttribution,
+  ipoIssueVerification,
   ipoResearchPaused,
   IpoSourceStrip,
+  isIpoGuruOnly,
   officialLinks,
   priorityClass,
   ReviewSection,
-  sourceBadgeLabel,
+  sourceHealth,
+  sourceStateLabel,
 } from "../ipo-shared";
 import { IpoGmpDetail } from "../ipo-gmp";
+import { IpoFollowButton } from "../ipo-reminders";
 import styles from "../ipos.module.css";
 
 export default async function IpoDetail({
@@ -66,9 +72,14 @@ export default async function IpoDetail({
   const analysis = issue.analysis;
   const document = issue.document;
   const links = officialLinks(issue);
+  const guruOnly = isIpoGuruOnly(issue);
+  const guruAttribution = ipoGuruAttribution(source);
+  const verification = ipoIssueVerification(issue);
   const offerFacts: { label: string; value: string }[] = [
     { label: "Board", value: issue.board },
-    ...(issue.exchanges.length ? [{ label: "Exchanges", value: issue.exchanges.join(" / ") }] : []),
+    ...(issue.exchanges.length
+      ? [{ label: "Exchanges", value: issue.exchanges.join(" / ") }]
+      : guruOnly ? [{ label: "Exchanges", value: "Not provided by IPO Guru" }] : []),
     ...(issue.symbolNse ? [{ label: "NSE symbol", value: issue.symbolNse }] : []),
     ...(issue.symbolBse ? [{ label: "BSE symbol", value: issue.symbolBse }] : []),
     ...(issue.isin ? [{ label: "ISIN", value: issue.isin }] : []),
@@ -117,6 +128,10 @@ export default async function IpoDetail({
             )}
           </div>
 
+          <div className={styles.followSlot}>
+            <IpoFollowButton issueId={issue.id} />
+          </div>
+
           <dl className={styles.detailFacts}>
             <div>
               <dt>Bidding window (IST)</dt>
@@ -135,6 +150,26 @@ export default async function IpoDetail({
               <dd>{formatMinimumInvestment(issue.minInvestment)}</dd>
             </div>
           </dl>
+
+          {(verification.flags.length > 0 || guruOnly) && (
+            <div className={styles.verifyNotice}>
+              <div className={styles.verifyFlags} aria-label="Source verification">
+                {verification.flags.map((flag) => <span key={flag} className={styles.verifyFlag}>{flag}</span>)}
+                {guruOnly && <span className={`${styles.verifyFlag} ${styles.verifyFlagInfo}`}>IPO Guru only</span>}
+              </div>
+              {verification.details.map((detail) => (
+                <p key={detail} className={styles.verifyDetail}>{detail}</p>
+              ))}
+              {guruOnly && (
+                <p className={styles.verifyDetail}>
+                  Only IPO Guru lists this issue; its calendar data does not include exchanges or official RHP/DRHP offer documents.{" "}
+                  <a className={styles.inlineAttribution} href={guruAttribution.href} target="_blank" rel="noreferrer">
+                    {guruAttribution.text} ↗
+                  </a>
+                </p>
+              )}
+            </div>
+          )}
         </section>
 
         <section className={styles.detailSection}>
@@ -161,7 +196,11 @@ export default async function IpoDetail({
               )}
             </p>
           ) : (
-            <p className={styles.docMeta}>No official RHP or prospectus link was found in the cached source.</p>
+            <p className={styles.docMeta}>
+              {guruOnly
+                ? "IPO Guru calendar data does not include official RHP or DRHP links."
+                : "No official RHP or prospectus link was found in the cached source."}
+            </p>
           )}
           {links.length > 0 && (
             <p className={styles.docLinks}>
@@ -253,10 +292,20 @@ export default async function IpoDetail({
           <summary className={styles.techSummary}>Source &amp; extraction details</summary>
           <div className={styles.techBody}>
             <dl className={styles.techList}>
-              <div><dt>Cache state</dt><dd>{sourceBadgeLabel(source.state)} · updated {time(source.lastSuccessAt)}</dd></div>
-              <div><dt>Source updated</dt><dd>{time(source.sourceUpdatedAt)}</dd></div>
-              {source.lastAttemptAt && <div><dt>Last refresh attempt</dt><dd>{time(source.lastAttemptAt)}</dd></div>}
-              {source.lastErrorCode && <div><dt>Last refresh error</dt><dd><code className={styles.pendingCode}>{source.lastErrorCode}</code></dd></div>}
+              {source.sources.map((entry) => (
+                <Fragment key={entry.id}>
+                  <div>
+                    <dt>{entry.label} cache state</dt>
+                    <dd>
+                      {sourceStateLabel(sourceHealth(entry))}
+                      {entry.lastSuccessAt ? ` · updated ${time(entry.lastSuccessAt)}` : ""}
+                    </dd>
+                  </div>
+                  <div><dt>{entry.label} source updated</dt><dd>{time(entry.sourceUpdatedAt)}</dd></div>
+                  {entry.lastAttemptAt && <div><dt>{entry.label} last refresh attempt</dt><dd>{time(entry.lastAttemptAt)}</dd></div>}
+                  {entry.lastErrorCode && <div><dt>{entry.label} last refresh error</dt><dd><code className={styles.pendingCode}>{entry.lastErrorCode}</code></dd></div>}
+                </Fragment>
+              ))}
               <div><dt>Upstream source status</dt><dd>{issue.sourceStatus || "Not stated"}</dd></div>
               {document ? (
                 <>

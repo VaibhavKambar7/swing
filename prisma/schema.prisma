@@ -702,14 +702,45 @@ model IpoIssue {
   rhpUrl            String?   @map("rhp_url")
   drhpUrl           String?   @map("drhp_url")
   trackerUrl        String?   @map("tracker_url")
+  provenance              String    @default("rahulgokhale-ipos-v1") @map("provenance")
+  reconciliationStatus    String    @default("single_source") @map("reconciliation_status")
+  reconciliationReason    String?   @map("reconciliation_reason")
   firstSeenAt       DateTime  @default(now()) @map("first_seen_at") @db.Timestamptz(6)
   lastSeenAt        DateTime  @default(now()) @map("last_seen_at") @db.Timestamptz(6)
   createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt         DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
   documents         IpoDocument[]
+  sourceLinks       IpoIssueSource[]
+  follows           IpoFollow[]
+  reminderEvents    IpoReminderEvent[]
+  reminderState     IpoIssueReminderState?
 
   @@index([openDate, closeDate], map: "ipo_issues_dates_idx")
+  @@index([reconciliationStatus], map: "ipo_issues_reconciliation_status_idx")
   @@map("ipo_issues")
+}
+
+// Per-source provenance and last observation for one stored issue. Successful
+// source refreshes mark omitted links missing without deleting issues; failed
+// refreshes leave the last good links untouched.
+model IpoIssueSource {
+  id           String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  issueId      String    @map("issue_id") @db.Uuid
+  source       String
+  sourceId     String    @map("source_id")
+  status       String    @default("present")
+  firstSeenAt  DateTime  @map("first_seen_at") @db.Timestamptz(6)
+  lastSeenAt   DateTime  @map("last_seen_at") @db.Timestamptz(6)
+  missingSince DateTime? @map("missing_since") @db.Timestamptz(6)
+  observed     Json      @default("{}") @db.JsonB
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
+  issue        IpoIssue  @relation(fields: [issueId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "ipo_issue_sources_issue_fk")
+
+  @@unique([issueId, source], map: "ipo_issue_sources_issue_source_unique")
+  @@unique([source, sourceId], map: "ipo_issue_sources_source_source_id_unique")
+  @@index([source, status], map: "ipo_issue_sources_source_status_idx")
+  @@map("ipo_issue_sources")
 }
 
 // Selected official offer document and bounded, page-numbered extracted excerpts.
@@ -902,4 +933,88 @@ model IpoGmpCommentary {
   @@unique([source, day, inputHash, promptVersion], map: "ipo_gmp_commentaries_source_day_hash_prompt_unique")
   @@index([source, day], map: "ipo_gmp_commentaries_day_idx")
   @@map("ipo_gmp_commentaries")
+}
+
+
+// Personal workspace IPO follow state. Deadline reminders stay off until the
+// workspace explicitly follows an issue; this is never financial review state.
+model IpoFollow {
+  ownerKey  String   @map("owner_key")
+  issueId   String   @map("issue_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+  issue     IpoIssue @relation(fields: [issueId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "ipo_follows_issue_fk")
+
+  @@id([ownerKey, issueId])
+  @@index([issueId], map: "ipo_follows_issue_idx")
+  @@map("ipo_follows")
+}
+
+// In-app IPO awareness and deadline reminder events derived only from canonical
+// stored issue dates. Deduplicated by issue/event/schedule version/day.
+model IpoReminderEvent {
+  id                   String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  issueId              String   @map("issue_id") @db.Uuid
+  eventType            String   @map("event_type")
+  eventDay             DateTime @map("event_day") @db.Date
+  scheduleVersion      String   @map("schedule_version")
+  dedupeKey            String   @unique @map("dedupe_key")
+  board                String
+  title                String
+  detail               String
+  openDate             DateTime @map("open_date") @db.Date
+  closeDate            DateTime @map("close_date") @db.Date
+  sourceConflict       Boolean  @default(false) @map("source_conflict")
+  reconciliationStatus String   @map("reconciliation_status")
+  reconciliationReason String?  @map("reconciliation_reason")
+  scheduledFor         DateTime @map("scheduled_for") @db.Timestamptz(6)
+  createdAt            DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  expiredAt            DateTime? @map("expired_at") @db.Timestamptz(6)
+  issue                IpoIssue @relation(fields: [issueId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "ipo_reminder_events_issue_fk")
+  readStates           IpoReminderReadState[]
+
+  @@index([board, eventDay, scheduledFor], map: "ipo_reminder_events_board_day_idx")
+  @@index([issueId, eventType, expiredAt], map: "ipo_reminder_events_issue_expiry_idx")
+  @@map("ipo_reminder_events")
+}
+
+// Per-workspace read state for in-app reminders, separate from source events
+// and from dashboard research read states.
+model IpoReminderReadState {
+  ownerKey String          @map("owner_key")
+  eventId  String          @map("event_id") @db.Uuid
+  readAt   DateTime        @default(now()) @map("read_at") @db.Timestamptz(6)
+  event    IpoReminderEvent @relation(fields: [eventId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "ipo_reminder_read_states_event_fk")
+
+  @@id([ownerKey, eventId])
+  @@index([ownerKey, readAt], map: "ipo_reminder_read_states_owner_idx")
+  @@map("ipo_reminder_read_states")
+}
+
+// Last-seen canonical schedule for one issue, used to baseline existing issues
+// silently and detect later date changes without historical flooding.
+model IpoIssueReminderState {
+  issueId              String   @id @map("issue_id") @db.Uuid
+  board                String
+  scheduleVersion      String   @map("schedule_version")
+  openDate             DateTime @map("open_date") @db.Date
+  closeDate            DateTime @map("close_date") @db.Date
+  reconciliationStatus String   @map("reconciliation_status")
+  reconciliationReason String?  @map("reconciliation_reason")
+  baselineAt           DateTime @map("baseline_at") @db.Timestamptz(6)
+  lastEvaluatedAt      DateTime @map("last_evaluated_at") @db.Timestamptz(6)
+  issue                IpoIssue @relation(fields: [issueId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "ipo_issue_reminder_states_issue_fk")
+
+  @@index([board], map: "ipo_issue_reminder_states_board_idx")
+  @@map("ipo_issue_reminder_states")
+}
+
+// One-time sweep marker so existing IPO issues are baselined before changes are
+// announced. Kept global because IPO source records are shared.
+model IpoReminderEngineState {
+  key        String    @id
+  baselineAt DateTime? @map("baseline_at") @db.Timestamptz(6)
+  updatedAt  DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  @@map("ipo_reminder_engine_states")
 }

@@ -95,6 +95,12 @@ html[data-theme="dark"] .page {
   border-color: var(--ipo-amber-line);
 }
 
+.sourceOutage {
+  color: var(--ipo-red);
+  background: var(--ipo-red-soft);
+  border-color: var(--ipo-red-line);
+}
+
 .sourceText {
   margin: 0;
   max-width: 700px;
@@ -177,6 +183,14 @@ html[data-theme="dark"] .page {
   color: var(--ipo-red);
   font-size: 10px;
   font-variant-numeric: tabular-nums;
+}
+
+.remindersSlot {
+  margin-bottom: 14px;
+}
+
+.remindersSlot:empty {
+  display: none;
 }
 
 .ipoMain {
@@ -725,9 +739,9 @@ html[data-theme="dark"] .page {
 
 .sourceStrip {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 12px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
   padding: 8px 12px;
   border: 1px solid var(--ipo-line);
   border-radius: 10px;
@@ -737,6 +751,20 @@ html[data-theme="dark"] .page {
 
 .sourceStrip .sourceBadge {
   margin-bottom: 0;
+}
+
+.sourceItem {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  min-width: 0;
+}
+
+.sourceLabel {
+  font-size: 11px;
+  font-weight: 650;
+  color: var(--ipo-ink);
 }
 
 .sourceInlineText,
@@ -906,7 +934,10 @@ html[data-theme="dark"] .page {
 
 .scanFooter {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   justify-content: flex-end;
+  gap: 6px 10px;
 }
 
 .viewResearch {
@@ -919,6 +950,61 @@ html[data-theme="dark"] .page {
 .viewResearch:hover {
   text-decoration: underline;
   text-underline-offset: 2px;
+}
+
+.issueAttribution,
+.inlineAttribution {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ipo-muted);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  white-space: nowrap;
+}
+
+.issueAttribution:hover,
+.inlineAttribution:hover {
+  color: var(--ipo-green);
+}
+
+.verifyFlags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.verifyFlag {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 8px;
+  border: 1px solid var(--ipo-amber-line);
+  border-radius: 5px;
+  background: var(--ipo-amber-soft);
+  color: var(--ipo-amber);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.verifyFlagInfo {
+  border-color: var(--ipo-line);
+  background: var(--ipo-muted-soft);
+  color: var(--ipo-muted);
+}
+
+.verifyNotice {
+  display: grid;
+  gap: 6px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--ipo-line);
+}
+
+.verifyDetail {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.6;
+  color: var(--ipo-muted);
 }
 
 .detailTop {
@@ -955,6 +1041,14 @@ html[data-theme="dark"] .page {
 
 .detailHero .cardTop {
   margin-bottom: 12px;
+}
+
+.followSlot {
+  margin-bottom: 12px;
+}
+
+.followSlot:empty {
+  display: none;
 }
 
 .detailFacts {

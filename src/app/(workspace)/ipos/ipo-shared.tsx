@@ -1,7 +1,23 @@
 import { time } from "@/components/dashboard/components";
 import { getEnv } from "@/lib/config/env";
-import type { IpoCitation, IpoDocumentView, IpoSectionView, IpoSourceView } from "@/lib/ipo/queries";
+import type {
+  IpoCitation,
+  IpoDocumentView,
+  IpoIssueView,
+  IpoSectionView,
+  IpoSourceStatusView,
+  IpoSourceView,
+} from "@/lib/ipo/queries";
 import styles from "./ipos.module.css";
+
+export const IPO_GURU_SOURCE_ID = "ipoguru-calendar-v1";
+export const IPO_RAHUL_SOURCE_ID = "rahulgokhale-ipos-v1";
+const IPO_GURU_ATTRIBUTION_URL_FALLBACK = "https://www.ipoguru.in/";
+const IPO_GURU_ATTRIBUTION_TEXT_FALLBACK = "Data by IPO Guru";
+const IPO_SOURCE_LABELS: Record<string, string> = {
+  [IPO_RAHUL_SOURCE_ID]: "rahulgokhale.in",
+  [IPO_GURU_SOURCE_ID]: "IPO Guru",
+};
 
 export function ipoResearchPaused(): boolean {
   try {
@@ -102,16 +118,143 @@ export function priorityClass(priority: string | undefined): string {
   return styles.priorityPending;
 }
 
-export function sourceBadgeClass(state: IpoSourceView["state"]): string {
-  if (state === "fresh") return styles.sourceFresh;
-  if (state === "stale") return styles.sourceStale;
+export type IpoSourceHealth = "fresh" | "stale" | "outage" | "unavailable";
+
+export function ipoSourceName(id: string): string {
+  return IPO_SOURCE_LABELS[id] ?? id;
+}
+
+export function sourceHealth(
+  entry: Pick<IpoSourceStatusView, "state" | "lastErrorCode" | "lastSuccessAt">,
+): IpoSourceHealth {
+  if (entry.lastErrorCode) return entry.lastSuccessAt ? "outage" : "unavailable";
+  if (entry.state === "fresh") return "fresh";
+  if (entry.state === "stale") return "stale";
+  return "unavailable";
+}
+
+export function sourceStateClass(health: IpoSourceHealth): string {
+  if (health === "fresh") return styles.sourceFresh;
+  if (health === "stale") return styles.sourceStale;
+  if (health === "outage") return styles.sourceOutage;
   return styles.sourceUnavailable;
 }
 
-export function sourceBadgeLabel(state: IpoSourceView["state"]): string {
-  if (state === "fresh") return "Fresh cache";
-  if (state === "stale") return "Stale cache";
+export function sourceStateLabel(health: IpoSourceHealth): string {
+  if (health === "fresh") return "Fresh cache";
+  if (health === "stale") return "Stale cache";
+  if (health === "outage") return "Refresh failed";
   return "Source not cached";
+}
+
+export function sourceErrorLabel(code: string): string {
+  if (code === "IPO_GURU_CALENDAR_CONFIGURATION_REQUIRED" || code === "IPO_GURU_CONFIGURATION_REQUIRED") return "IPO Guru not configured";
+  if (code === "IPO_GURU_AUTH_FAILED") return "IPO Guru key rejected";
+  if (code === "IPO_GURU_SCOPE_MISSING") return "IPO Guru API permission missing";
+  if (code === "IPO_GURU_RATE_LIMITED") return "IPO Guru rate limited";
+  if (code === "IPO_GURU_DAILY_QUOTA_GUARD") return "IPO Guru daily quota reached";
+  if (code.includes("RETRYABLE") || code.includes("TIMEOUT") || code.includes("HTTP")) return "Upstream unavailable";
+  if (code.includes("INVALID") || code.includes("UNSAFE") || code.includes("TOO_LARGE")) return "Invalid source response";
+  if (code.includes("STORAGE")) return "Storage failure";
+  return "Refresh failed";
+}
+
+export function ipoSourceAttribution(entry: IpoSourceStatusView): { href: string; text: string } {
+  if (entry.id === IPO_GURU_SOURCE_ID) {
+    return {
+      href: entry.attributionUrl ?? IPO_GURU_ATTRIBUTION_URL_FALLBACK,
+      text: entry.attributionText ?? IPO_GURU_ATTRIBUTION_TEXT_FALLBACK,
+    };
+  }
+  if (entry.attributionUrl) {
+    return { href: entry.attributionUrl, text: entry.attributionText ?? `Source: ${entry.label}` };
+  }
+  return { href: entry.docsUrl, text: `Source: ${entry.label}` };
+}
+
+export function ipoGuruAttribution(source: IpoSourceView): { href: string; text: string } {
+  const guru = source.sources.find((entry) => entry.id === IPO_GURU_SOURCE_ID);
+  return {
+    href: guru?.attributionUrl ?? IPO_GURU_ATTRIBUTION_URL_FALLBACK,
+    text: guru?.attributionText ?? IPO_GURU_ATTRIBUTION_TEXT_FALLBACK,
+  };
+}
+
+export function isIpoGuruOnly(
+  issue: Pick<IpoIssueView, "provenance" | "reconciliationStatus" | "reconciliationReason">,
+): boolean {
+  if (issue.reconciliationReason === "ONLY_IPO_GURU") return true;
+  return issue.provenance === IPO_GURU_SOURCE_ID && issue.reconciliationStatus === "single_source";
+}
+
+function joinNames(values: string[]): string {
+  if (values.length <= 1) return values[0] ?? "";
+  if (values.length === 2) return `${values[0]} and ${values[1]}`;
+  return `${values.slice(0, -1).join(", ")} and ${values[values.length - 1]}`;
+}
+
+export type IpoIssueVerification = {
+  flags: string[];
+  details: string[];
+};
+
+export function ipoIssueVerification(
+  issue: Pick<IpoIssueView, "provenance" | "reconciliationStatus" | "reconciliationReason" | "conflictFields" | "missingSources">,
+): IpoIssueVerification {
+  const conflictFields = new Set(issue.conflictFields);
+  const reason = issue.reconciliationReason ?? "";
+  if (!conflictFields.size && reason) {
+    if (reason.includes("DATES")) conflictFields.add("openDate");
+    if (reason.includes("PRICE")) conflictFields.add("priceBand");
+    if (reason.includes("BOARD")) conflictFields.add("board");
+    if (reason.includes("NAME")) conflictFields.add("name");
+  }
+  const provenance = ipoSourceName(issue.provenance);
+  const flags: string[] = [];
+  const conflicting: string[] = [];
+  if (conflictFields.has("openDate") || conflictFields.has("closeDate")) {
+    flags.push("Dates need verification");
+    conflicting.push("bidding dates");
+  }
+  if (conflictFields.has("priceBand")) {
+    flags.push("Price band needs verification");
+    conflicting.push("price band");
+  }
+  if (conflictFields.has("board")) {
+    flags.push("Board needs verification");
+    conflicting.push("board");
+  }
+  if (conflictFields.has("name")) {
+    flags.push("Name needs verification");
+    conflicting.push("company name");
+  }
+  const details: string[] = [];
+  if (conflicting.length) {
+    const missingSet = new Set(issue.missingSources);
+    const agreeingSources = [IPO_RAHUL_SOURCE_ID, IPO_GURU_SOURCE_ID]
+      .filter((id) => !missingSet.has(id))
+      .map(ipoSourceName);
+    const disagreeing = agreeingSources.length >= 2 ? joinNames(agreeingSources) : "Sources";
+    details.push(`${disagreeing} disagree on ${joinNames(conflicting)}; stored values are shown above.`);
+  }
+  if (issue.missingSources.length) {
+    const missing = issue.missingSources.map(ipoSourceName);
+    flags.push(`Missing from ${joinNames(missing)}`);
+    details.push(`Not in ${joinNames(missing)} latest successful refresh; last stored details are kept from ${provenance}.`);
+  } else if (issue.reconciliationStatus === "missing" || reason === "MISSING_FROM_SOURCES") {
+    flags.push("Missing from sources");
+    details.push("Not in the latest successful refresh of any source; stored details are kept for reference.");
+  }
+  return { flags, details };
+}
+
+export function sourceAttributionLink(entry: IpoSourceStatusView) {
+  const attribution = ipoSourceAttribution(entry);
+  return (
+    <a className={styles.sourceAttribution} href={attribution.href} target="_blank" rel="noreferrer">
+      {attribution.text} ↗
+    </a>
+  );
 }
 
 export function officialLinks(issue: { rhpUrl: string | null; drhpUrl: string | null; document: IpoDocumentView | null }) {
@@ -146,14 +289,41 @@ export function extractionCoverageLabel(document: IpoDocumentView): string {
 }
 
 export function IpoSourceStrip({ source }: { source: IpoSourceView }) {
+  const entries: IpoSourceStatusView[] = source.sources.length
+    ? source.sources
+    : [{
+      id: IPO_RAHUL_SOURCE_ID,
+      label: "rahulgokhale.in",
+      state: source.state,
+      lastAttemptAt: source.lastAttemptAt,
+      lastSuccessAt: source.lastSuccessAt,
+      sourceUpdatedAt: source.sourceUpdatedAt,
+      lastErrorCode: source.lastErrorCode,
+      sourceUrl: source.sourceUrl,
+      docsUrl: source.docsUrl,
+      attributionUrl: null,
+      attributionText: null,
+    }];
   return (
-    <div className={styles.sourceStrip}>
-      <span className={`${styles.sourceBadge} ${sourceBadgeClass(source.state)}`}>{sourceBadgeLabel(source.state)}</span>
-      <span className={styles.sourceInlineText}>Updated {time(source.lastSuccessAt)}</span>
-      {source.lastErrorCode && <span className={styles.sourceInlineError}>Refresh error: {source.lastErrorCode}</span>}
-      <a className={styles.sourceAttribution} href={source.docsUrl} target="_blank" rel="noreferrer">
-        Source: rahulgokhale.in ↗
-      </a>
+    <div className={styles.sourceStrip} aria-label="IPO data sources">
+      {entries.map((entry) => {
+        const health = sourceHealth(entry);
+        return (
+          <div key={entry.id} className={styles.sourceItem}>
+            <span className={styles.sourceLabel}>{entry.label}</span>
+            <span className={`${styles.sourceBadge} ${sourceStateClass(health)}`}>{sourceStateLabel(health)}</span>
+            <span className={styles.sourceInlineText}>
+              {entry.lastSuccessAt ? `Updated ${time(entry.lastSuccessAt)}` : "No successful refresh yet"}
+            </span>
+            {entry.lastErrorCode && (
+              <span className={styles.sourceInlineError} title={entry.lastErrorCode}>
+                {sourceErrorLabel(entry.lastErrorCode)}
+              </span>
+            )}
+            {sourceAttributionLink(entry)}
+          </div>
+        );
+      })}
     </div>
   );
 }

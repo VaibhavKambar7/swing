@@ -18,13 +18,17 @@ import {
   formatCount,
   formatIsoDate,
   formatMinimumInvestment,
+  ipoGuruAttribution,
+  ipoIssueVerification,
   IpoSourceStrip,
   ipoResearchPaused,
+  isIpoGuruOnly,
   oneSentence,
   opensInLabel,
   priorityClass,
 } from "./ipo-shared";
 import { IpoGmpCompact } from "./ipo-gmp";
+import { IpoReminderPanel } from "./ipo-reminders";
 import styles from "./ipos.module.css";
 
 function gmpStateLabel(state: IpoGmpStatusState): string {
@@ -54,6 +58,7 @@ function IssueCard({
   gmp,
   today,
   researchPaused,
+  guruAttribution,
   anchorId,
 }: {
   issue: IpoIssueView;
@@ -62,6 +67,7 @@ function IssueCard({
   gmp: IpoGmpSnapshotView | null;
   today: string;
   researchPaused: boolean;
+  guruAttribution: { href: string; text: string };
   anchorId?: string;
 }) {
   const analysis = issue.analysis;
@@ -75,6 +81,8 @@ function IssueCard({
         ? "Background research is paused on this server; no review is stored yet."
         : issue.pendingReason ?? "Background review is pending.";
   const opensLabel = scope === "upcoming" ? opensInLabel(issue.dates.open, today) : null;
+  const flags = ipoIssueVerification(issue).flags;
+  const guruOnly = isIpoGuruOnly(issue);
 
   return (
     <article id={anchorId} className={styles.scanCard}>
@@ -102,6 +110,12 @@ function IssueCard({
           </span>
         )}
       </div>
+
+      {flags.length > 0 && (
+        <div className={styles.verifyFlags} aria-label="Source verification">
+          {flags.map((flag) => <span key={flag} className={styles.verifyFlag}>{flag}</span>)}
+        </div>
+      )}
 
       <dl className={styles.scanFacts}>
         <div className={styles.scanDateFact}>
@@ -131,6 +145,11 @@ function IssueCard({
           <span className={styles.docMeta}>
             {analysis.fullDocument ? "Full PDF review" : "Legacy excerpt-only review"}
           </span>
+        )}
+        {guruOnly && (
+          <a className={styles.issueAttribution} href={guruAttribution.href} target="_blank" rel="noreferrer">
+            {guruAttribution.text} ↗
+          </a>
         )}
         <Link className={styles.viewResearch} href={href}>{issue.researchDisabled ? "View offer facts →" : "View research →"}</Link>
       </div>
@@ -176,6 +195,10 @@ export default async function Ipos({ searchParams }: { searchParams: Promise<Rec
   const openData = openLoaded.data;
   const upcomingData = upcomingLoaded.data;
   const source = openData.source;
+  const guruAttribution = ipoGuruAttribution(source);
+  const sourceUnavailable = source.sources.length
+    ? source.sources.every((entry) => !entry.lastSuccessAt)
+    : source.state === "unavailable";
   const issueIds = [...openData.items, ...upcomingData.items].map((issue) => issue.id);
   const gmpLoaded = isSme
     ? null
@@ -243,6 +266,10 @@ export default async function Ipos({ searchParams }: { searchParams: Promise<Rec
           )}
         </div>
 
+        <div className={styles.remindersSlot}>
+          <IpoReminderPanel board={board} />
+        </div>
+
         <div className={styles.ipoMain}>
           <section id="open" className={styles.boardSection} aria-labelledby="open-heading">
             <div className={styles.sectionHead}>
@@ -261,15 +288,16 @@ export default async function Ipos({ searchParams }: { searchParams: Promise<Rec
                     gmp={gmp?.byIssue.get(issue.id) ?? null}
                     today={today}
                     researchPaused={researchPaused}
+                    guruAttribution={guruAttribution}
                     anchorId={issue.id === closingTodayAnchorId ? "closing-today" : undefined}
                   />
                 ))}
               </div>
             ) : (
               <p className={styles.emptyCompact}>
-                {source.state === "unavailable"
+                {sourceUnavailable
                   ? "No cached IPO source yet."
-                  : `No open ${boardLabel} IPOs in the cached source.`}
+                  : `No open ${boardLabel} IPOs in the cached sources.`}
               </p>
             )}
           </section>
@@ -291,14 +319,15 @@ export default async function Ipos({ searchParams }: { searchParams: Promise<Rec
                     gmp={gmp?.byIssue.get(issue.id) ?? null}
                     today={today}
                     researchPaused={researchPaused}
+                    guruAttribution={guruAttribution}
                   />
                 ))}
               </div>
             ) : (
               <p className={styles.emptyCompact}>
-                {source.state === "unavailable"
+                {sourceUnavailable
                   ? "No cached IPO source yet."
-                  : `No confirmed upcoming ${boardLabel} IPOs in the cached source.`}
+                  : `No confirmed upcoming ${boardLabel} IPOs in the cached sources.`}
               </p>
             )}
           </section>
